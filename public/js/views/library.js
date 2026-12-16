@@ -1,11 +1,25 @@
-import { h, state, api, toast, guard, field, select, loadProject, loadCatalog, loadDirectors, setBundle, chip, mediaEl, sheet, uploadFile, filePicker, ago, confirmBox } from '../core.js';
+import { h, state, api, toast, guard, field, select, loadProject, loadCatalog, loadDirectors, loadOverrides, priceOf, dl, fmtCost, setBundle, chip, mediaEl, sheet, uploadFile, filePicker, ago, confirmBox } from '../core.js';
 import { header } from './common.js';
-import { pickMedia, genPanel } from './studio.js';
+import { pickMedia, genPanel, viewFull } from './studio.js';
 
 // ---------- Model Library ----------
 const TASKS = ['text-to-image', 'image-to-image', 'image-edit', 'text-to-video', 'image-to-video', 'reference-to-video'];
 
+function editPrice(m) {
+  const cur = priceOf(m);
+  const price = h('input', { type: 'number', step: '0.001', min: 0, value: cur?.source === 'override' ? cur.amount : '' , placeholder: m.price?.from ?? '' });
+  const unit = select(['second', 'image', 'video', 'M tokens'], cur?.unit || (m.tasks.some((t) => t.includes('video')) ? 'second' : 'image'));
+  const note = h('input', { placeholder: 'e.g. 1080p price from my console' });
+  let close;
+  close = sheet(`Price: ${m.name}`, h('div', {},
+    h('p', { class: 'small muted' }, `iCreat listed: ${m.price ? `$${m.price.listed ?? '?'} list, from $${m.price.from ?? '?'} per ${m.price.unit}` : 'no price found on the pricing page'}. Your override is used for estimates instead.`),
+    h('div', { class: 'grid g2' }, field('Price (USD)', price), field('Unit', unit)), field('Note', note),
+    h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: async (e) => guard(e.target, async () => { await api('PUT', `/api/pricing/${encodeURIComponent(m.id)}`, { price: Number(price.value), unit: unit.value, note: note.value }); await loadOverrides(true); toast('Price saved', 'ok'); close(); window.dispatchEvent(new Event('afd:refresh')); }) }, 'Save'),
+      cur?.source === 'override' ? h('button', { class: 'btn danger', onclick: async () => { await api('DELETE', `/api/pricing/${encodeURIComponent(m.id)}`); await loadOverrides(true); close(); window.dispatchEvent(new Event('afd:refresh')); } }, 'Remove override') : null)));
+}
+
 export async function modelsView() {
+  await loadOverrides().catch(() => ({}));
   const cat = await loadCatalog();
   const { directors } = await loadDirectors();
   const q = h('input', { placeholder: 'Search models, providers, IDs' });
@@ -18,7 +32,12 @@ export async function modelsView() {
     const langCards = (!task.value || task.value === 'language') && !status.value ? directors.filter((d) => (!spicy.checked || /spicy/i.test(d.label + d.model_id)) && `${d.label} ${d.model_id} ${d.provider}`.toLowerCase().includes(term)).map((d) =>
       h('div', { class: 'card' }, h('h3', {}, d.label), h('div', { class: 'mono faint' }, d.model_id),
         h('div', { class: 'row', style: { margin: '6px 0' } }, chip('language'), chip(d.status || 'untested'), d.provider ? chip(d.provider) : null),
-        h('div', { class: 'tiny muted' }, 'Director candidate. Tasks: concept, script, shot planning, revisions.'), d.docs ? h('a', { class: 'tiny', href: d.docs, target: '_blank', rel: 'noopener' }, 'Docs ↗') : null)) : [];
+        h('dl', { class: 'kv' }, h('dt', {}, 'API'), h('dd', {}, d.protocol === 'anthropic' ? '/v1/messages (Anthropic format)' : '/v1/chat/completions'),
+          h('dt', {}, 'Tool calling'), h('dd', {}, d.caps?.tools === true ? 'yes' : d.caps?.tools === false ? 'no' : 'not documented'),
+          h('dt', {}, 'Structured output'), h('dd', {}, d.caps?.json === true ? 'yes' : d.caps?.json === false ? 'no' : 'not documented'),
+          h('dt', {}, 'Context'), h('dd', {}, d.caps?.context ? `${Math.round(d.caps.context / 1000)}K tokens` : 'not stated'),
+          h('dt', {}, 'Price'), h('dd', {}, d.price || 'unavailable')),
+        d.docs ? h('a', { class: 'tiny', href: d.docs, target: '_blank', rel: 'noopener' }, 'Docs ↗') : null)) : [];
     const media = cat.models.filter((m) => (!task.value || m.tasks.includes(task.value)) && (!status.value || m.status === status.value) && (!spicy.checked || m.spicy)
       && `${m.name} ${m.id} ${m.provider}`.toLowerCase().includes(term));
     grid.replaceChildren(...langCards, ...media.map((m) => h('div', { class: 'card' },
@@ -29,15 +48,21 @@ export async function modelsView() {
         h('dt', {}, 'Tasks'), h('dd', {}, m.tasks.join(', ')),
         m.controls?.aspects?.length ? [h('dt', {}, 'Aspect ratios'), h('dd', {}, m.controls.aspects.join(' '))] : null,
         m.controls?.sizes?.length ? [h('dt', {}, 'Sizes'), h('dd', {}, m.controls.sizes.join(' '))] : null,
+        m.controls?.qualities?.length ? [h('dt', {}, 'Quality'), h('dd', {}, m.controls.qualities.join(' '))] : null,
+        h('dt', {}, 'Format source'), h('dd', {}, m.source || 'not documented'),
         m.controls?.resolutions ? [h('dt', {}, 'Resolution'), h('dd', {}, m.controls.resolutions.join(' '))] : null,
-        m.controls?.duration ? [h('dt', {}, 'Duration'), h('dd', {}, `${m.controls.duration.min}–${m.controls.duration.max} s${m.controls.duration.allowAuto ? ' or auto' : ''}`)] : null,
+        m.controls?.duration ? [h('dt', {}, 'Duration'), h('dd', {}, m.controls.duration.fixed ? `${m.controls.duration.fixed} s fixed` : m.controls.duration.undocumented ? 'range not documented' : `${m.controls.duration.min}–${m.controls.duration.max} s${m.controls.duration.allowAuto ? ' or auto' : ''}`)] : null,
+        m.controls ? [h('dt', {}, 'First / last frame'), h('dd', {}, `${m.controls.firstFrame ? 'yes' : 'no'} / ${m.controls.lastFrame ? 'yes' : 'no'}`)] : null,
         m.controls ? [h('dt', {}, 'References'), h('dd', {}, `${m.controls.maxRefs || 0}${m.controls.firstFrame ? ' + first frame' : ''}${m.controls.lastFrame ? ' + last frame' : ''}`)] : null,
         m.controls?.audio ? [h('dt', {}, 'Audio'), h('dd', {}, 'native audio option')] : null,
-        h('dt', {}, 'Price'), h('dd', {}, m.pricing || 'unavailable'),
+        h('dt', {}, 'Price'), h('dd', {}, m.priceTable?.table ? Object.entries(m.priceTable.table).map(([k, v]) => `${k}: $${v}`).join(' · ') + ` per ${m.priceTable.unit}` : m.priceTable?.amount != null ? `$${m.priceTable.amount}/${m.priceTable.unit}` : '',
+          m.price ? h('div', { class: 'tiny faint' }, `Pricing page: $${m.price.listed ?? '?'} list, from $${m.price.from ?? '?'} per ${m.price.unit} (${m.price.date})`) : null,
+          !m.priceTable && !m.price ? 'unavailable' : null),
         h('dt', {}, 'Live test'), h('dd', {}, 'not yet verified with a real request')),
       m.notes ? h('div', { class: 'tiny', style: { color: 'var(--warn)', marginTop: '6px' } }, m.notes) : null,
       h('details', { style: { marginTop: '6px' } }, h('summary', {}, 'Prompt guide'), h('div', { class: 'small muted' }, m.playbook)),
       h('div', { class: 'row', style: { marginTop: '8px' } }, h('a', { class: 'btn sm', href: m.docs, target: '_blank', rel: 'noopener' }, 'Docs ↗'),
+        h('button', { class: 'btn sm ghost', onclick: () => editPrice(m) }, 'Edit price'),
         m.status !== 'listed' ? h('a', { class: 'btn sm primary', href: m.tasks.some((t) => t.includes('video')) ? '#/video' : '#/image' }, 'Use') : null))));
   };
   for (const el of [q, task, status, spicy]) el.addEventListener('input', cards);
@@ -50,17 +75,48 @@ export async function modelsView() {
 }
 
 // ---------- Asset Library ----------
+function useAs(asset) {
+  const chars = state.characters || [];
+  const charSel = select(chars.map((c) => [c.id, c.name]), chars[0]?.id);
+  const role = select(['face', 'front', 'three_quarter', 'profile_left', 'profile_right', 'full_body', 'back', 'outfit', 'style'], 'face');
+  sheet('Use this image', h('div', { class: 'stack' },
+    h('img', { src: asset.url, style: { width: '100%', borderRadius: '10px', maxHeight: '40vh', objectFit: 'contain' } }),
+    chars.length ? h('div', { class: 'card' }, h('h3', {}, 'As a character reference'), h('div', { class: 'grid g2' }, field('Character', charSel), field('Role', role)),
+      h('button', { class: 'btn sm primary', onclick: async (e) => guard(e.target, async () => { await api('POST', `/api/characters/${charSel.value}/refs`, { role: role.value, url: asset.url, media_key: asset.media_key }); toast('Added to the character', 'ok'); }) }, 'Add reference')) : h('p', { class: 'small muted' }, 'Create a character in Character Lab to use images as references.'),
+    h('button', { class: 'btn', onclick: () => { sessionStorage.setItem('afd.firstFrame', asset.url); location.hash = '#/video'; } }, 'As first frame in Video Studio'),
+    h('button', { class: 'btn', onclick: () => { sessionStorage.setItem('afd.firstFrame', asset.url); location.hash = '#/episodes'; toast('Open a clip and choose this image as its first frame'); } }, 'For an episode clip')));
+}
+
 export async function assetsView() {
-  const { assets } = await api('GET', '/api/assets');
-  const kind = select([['', 'All media'], ['image', 'Images'], ['video', 'Videos'], ['frame', 'Frames'], ['audio', 'Audio'], ['export', 'Exports']], '');
+  const b = await loadProject().catch(() => null);
+  state.characters = (await api('GET', '/api/characters')).characters;
+  const q = h('input', { placeholder: 'Search prompts, models, projects, characters' });
+  const kind = select([['', 'All types'], ['image', 'Images'], ['video', 'Videos'], ['episode', 'Final episodes'], ['frame', 'Frames'], ['audio', 'Audio'], ['export', 'Timeline exports']], '');
+  const source = select([['', 'All sources'], ['generated', 'Generated'], ['uploaded', 'Uploaded'], ['reference', 'Character references']], '');
+  const scope = select([['', 'All projects'], ...(b ? [[b.project.id, `This project: ${b.project.title}`]] : [])], '');
   const grid = h('div', { class: 'grid thumbs' });
-  const draw = () => grid.replaceChildren(...assets.filter((a) => !kind.value || a.kind === kind.value).map((a) => h('div', {},
-    a.kind === 'audio' ? h('audio', { src: a.url, controls: true, style: { width: '100%' } }) : mediaEl(a),
-    h('div', { class: 'tiny muted', style: { marginTop: '4px' } }, `${a.project_title || 'No project'} · ${a.kind}`), h('div', { class: 'tiny faint' }, `${a.model_id || 'upload'} · ${ago(a.created_at)}`),
-    h('a', { class: 'btn sm', href: a.url, download: '', target: '_blank', rel: 'noopener', style: { marginTop: '4px' } }, '⬇ Download'))));
-  kind.onchange = draw; draw();
-  return h('div', {}, await header('Asset Library', `${assets.length} items across all projects`), h('div', { class: 'card', style: { marginBottom: '12px' } }, kind),
-    assets.length ? grid : h('div', { class: 'empty' }, h('b', {}, 'No media yet'), 'Generated and uploaded media appears here.'));
+  const count = h('div', { class: 'tiny muted' });
+  const load = async () => {
+    const p = new URLSearchParams({ q: q.value, kind: kind.value, source: source.value, project: scope.value });
+    for (const [k, v] of [...p]) if (!v) p.delete(k);
+    const { assets, references } = await api('GET', `/api/assets?${p}`);
+    count.textContent = `${assets.length} media · ${references.length} character references`;
+    grid.replaceChildren(
+      ...assets.map((a) => h('div', {},
+        a.kind === 'audio' ? h('audio', { src: a.url, controls: true, style: { width: '100%' } }) : h('div', { onclick: () => viewFull({ ...a, meta: JSON.parse(a.meta || '{}') }), style: { cursor: 'pointer' } }, mediaEl(a)),
+        h('div', { class: 'tiny muted', style: { marginTop: '4px' } }, `${a.kind} · ${a.project_title || 'No project'}`),
+        h('div', { class: 'tiny faint' }, `${a.model_id || 'upload'} · ${ago(a.created_at)}${a.cost_usd != null ? ` · ${fmtCost(a.cost_usd)}` : ''}`),
+        h('div', { class: 'row', style: { marginTop: '4px' } }, h('a', { class: 'btn sm', href: dl(a.url), download: '' }, '⬇'),
+          ['image', 'frame'].includes(a.kind) ? h('button', { class: 'btn sm', onclick: () => useAs(a) }, 'Use as…') : null))),
+      ...references.map((r) => h('div', {}, h('img', { src: r.url, style: { width: '100%', aspectRatio: '1', objectFit: 'cover', borderRadius: '10px' } }),
+        h('div', { class: 'tiny muted' }, `${r.character} · ${r.role}`), h('a', { class: 'btn sm', href: dl(r.url), download: '' }, '⬇'))));
+  };
+  let t;
+  q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(load, 300); });
+  for (const el of [kind, source, scope]) el.addEventListener('change', load);
+  await load();
+  return h('div', {}, await header('Asset Library', 'Everything generated or uploaded, stored in your Studio'),
+    h('div', { class: 'card', style: { marginBottom: '12px' } }, q, h('div', { class: 'grid g3', style: { marginTop: '8px' } }, kind, source, scope), count), grid);
 }
 
 // ---------- Character Lab ----------
@@ -194,6 +250,7 @@ export async function settingsView({ rerender }) {
             discoverOut.replaceChildren(r.note, r.ids.length ? h('div', { class: 'mono', style: { marginTop: '6px' } }, r.ids.join('\n')) : '');
           }) }, 'Try discovery'), discoverOut)),
       h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h2', { style: { margin: 0 } }, 'AI Directors'), h('button', { class: 'btn sm primary', onclick: () => editDirector(null) }, '+ Add model')),
+        h('a', { class: 'btn sm', href: '#/instructions', style: { marginBottom: '8px' } }, '✎ Edit Director instructions'),
         h('p', { class: 'small muted' }, 'Each project chooses its own Director. Capabilities start unknown; "Test" measures tool calling and JSON output with tiny requests. Directors with tool calling get structured actions through tools, JSON-mode models through response_format, and others through validated text.'),
         h('div', { class: 'list' }, rows))));
 }

@@ -6,7 +6,7 @@ const sameOrigin = (url) => { try { return new URL(url, location.href).origin ==
 
 // Renders the timeline in the browser: clips are drawn to a canvas in order and recorded with
 // MediaRecorder together with clip audio and the music/voice track. Output is WebM, in real time.
-async function render(items, assets, aspect, onProgress) {
+export async function render(items, assets, aspect, onProgress) {
   const clips = items.filter((i) => i.track === 'video').map((i) => ({ ...i, asset: assets.find((a) => a.id === i.asset_id) })).filter((c) => c.asset);
   const audios = items.filter((i) => i.track !== 'video').map((i) => ({ ...i, asset: assets.find((a) => a.id === i.asset_id) })).filter((c) => c.asset);
   if (!clips.length) throw new Error('Add at least one video clip');

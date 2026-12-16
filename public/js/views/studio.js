@@ -1,4 +1,4 @@
-import { h, state, api, toast, guard, field, select, loadProject, loadCatalog, setBundle, chip, uid, watchJob, uploadFile, filePicker, mediaEl, sheet, fmtCost, ago } from '../core.js';
+import { h, state, api, toast, guard, field, select, loadProject, loadCatalog, loadDirectors, loadOverrides, estimate, dl, setBundle, chip, uid, watchJob, uploadFile, filePicker, mediaEl, sheet, fmtCost, ago, PENDING } from '../core.js';
 import { header } from './common.js';
 
 const isVideoModel = (m) => m.tasks.some((t) => t.includes('video'));
@@ -30,10 +30,22 @@ function compare(assets) {
   sheet('Compare', h('div', { class: 'grid g2' }, assets.map((a) => h('div', {}, mediaEl(a), h('div', { class: 'tiny muted', style: { marginTop: '6px' } }, a.model_id || ''), h('div', { class: 'tiny faint', style: { whiteSpace: 'pre-wrap' } }, (a.prompt || '').slice(0, 300))))));
 }
 
+export function viewFull(asset) {
+  const isVideo = asset.kind !== 'image' && asset.kind !== 'frame' && !/\.(png|jpe?g|webp)(\?|$)/.test(asset.url);
+  sheet(asset.model_id || 'Preview', h('div', { class: 'stack' },
+    isVideo ? h('video', { src: asset.url, controls: true, playsinline: true, autoplay: true, style: { width: '100%', maxHeight: '75vh', background: '#000', borderRadius: '10px' } })
+      : h('img', { src: asset.url, style: { width: '100%', borderRadius: '10px' } }),
+    h('div', { class: 'row' }, h('a', { class: 'btn sm primary', href: dl(asset.url), download: '' }, '⬇ Download original'),
+      asset.kind === 'image' ? h('button', { class: 'btn sm', onclick: () => { sessionStorage.setItem('afd.firstFrame', asset.url); location.hash = '#/video'; } }, 'Use as video first frame') : null),
+    asset.prompt ? h('details', {}, h('summary', {}, 'Prompt and settings'), h('div', { class: 'small', style: { whiteSpace: 'pre-wrap', marginTop: '6px' } }, asset.prompt),
+      asset.meta?.settings ? h('pre', { class: 'mono' }, JSON.stringify({ ...asset.meta.settings, prompt: undefined }, null, 2)) : null) : null));
+}
+
 export function resultTile(asset, { bundle, shot, aspect, onChange, selectable } = {}) {
   const proj = bundle?.project;
   const actions = h('div', { class: 'row', style: { marginTop: '6px' } },
-    h('a', { class: 'btn sm', href: asset.url, download: '', target: '_blank', rel: 'noopener' }, '⬇'),
+    h('a', { class: 'btn sm', href: dl(asset.url), download: '' }, '⬇'),
+    h('button', { class: 'btn sm', onclick: () => viewFull(asset) }, '⤢'),
     proj && asset.project_id ? h('button', { class: 'btn sm', onclick: async () => { onChange?.(setBundle(await api('PATCH', `/api/projects/${proj.id}/assets/${asset.id}`, { approved: !asset.approved }))); } }, asset.approved ? 'Unapprove' : '✓ Approve') : null,
     shot ? h('button', { class: 'btn sm', onclick: async () => {
       const col = asset.kind === 'video' ? 'video_asset' : 'keyframe_asset';
@@ -64,6 +76,14 @@ export async function genPanel({ kind, shot = null, prompt = '', modelId = null,
   fillModels();
   spicyOnly.onchange = () => { fillModels(); renderControls(); };
 
+  await loadOverrides().catch(() => ({}));
+  const pid = b?.project.id || null;
+  let modes = b?.modes || (await api('GET', `/api/modes${pid ? `?project=${pid}` : ''}`).catch(() => ({ image: 'manual', video: 'manual' })));
+  const modeBox = h('div');
+  const directorBox = h('div');
+  const callInfo = h('div', { class: 'tiny', style: { margin: '4px 0 8px' } });
+  const pending = sessionStorage.getItem('afd.firstFrame');
+  if (pending && kind === 'video' && !firstFrameUrl) { firstFrameUrl = pending; initialRefs = [{ url: pending, role: 'keyframe' }, ...initialRefs]; sessionStorage.removeItem('afd.firstFrame'); }
   const promptBox = h('textarea', { style: { minHeight: '140px' }, placeholder: kind === 'video' ? 'Describe motion, camera and sound. Sent exactly as written.' : 'Describe the image. Sent exactly as written.' }, prompt);
   const controlsBox = h('div');
   const info = h('div');
@@ -86,7 +106,7 @@ export async function genPanel({ kind, shot = null, prompt = '', modelId = null,
       c.maxRefs ? h('div', {},
         h('div', { class: 'row between' }, h('span', { class: 'small' }, `Reference images (${refs.length}/${c.maxRefs})`),
           h('button', { class: 'btn sm', disabled: refs.length >= c.maxRefs, onclick: async () => { const m = await pickMedia({ title: 'Add reference' }); if (m) { refs.push({ url: m.url, role: m.role || 'face' }); drawRefs(c); } } }, '+ Add')),
-        h('div', { class: 'tiny faint', style: { margin: '4px 0 8px' } }, 'Identity references (face, front, profiles) go first. Say in your prompt what each image controls.'),
+        h('div', { class: 'tiny faint', style: { margin: '4px 0 8px' } }, c.needsRefs || c.needsImage ? 'Required for this model. Identity references (face, front, profiles) go first.' : 'Identity references (face, front, profiles) go first. Say in your prompt what each image controls.'),
         h('div', { class: 'grid thumbs' }, refs.map((r, i) => h('div', {}, h('img', { src: r.url, style: { width: '100%', aspectRatio: '1', objectFit: 'cover', borderRadius: '8px' } }),
           select(REF_ROLES, r.role, { onchange: (e) => { r.role = e.target.value; } }),
           h('button', { class: 'btn sm ghost block', onclick: () => { refs.splice(i, 1); drawRefs(c); } }, 'Remove'))))) : null));
@@ -102,7 +122,7 @@ export async function genPanel({ kind, shot = null, prompt = '', modelId = null,
       size: c.sizes?.length ? select(c.sizes, c.sizes[0]) : null,
       quality: c.qualities?.length ? select(c.qualities, c.qualities[0]) : null,
       resolution: c.resolutions?.length ? select(c.resolutions, c.resolutions.at(-1)) : null,
-      duration: c.duration ? h('input', { type: 'number', min: c.duration.min, max: c.duration.max, value: Math.min(c.duration.max, Math.max(c.duration.min, shot?.data.seconds || 5)) }) : null,
+      duration: c.duration && !c.duration.fixed ? h('input', { type: 'number', min: c.duration.min, max: c.duration.max, value: Math.min(c.duration.max, Math.max(c.duration.min, shot?.data.seconds || 5)) }) : null,
       auto: c.duration?.allowAuto ? h('input', { type: 'checkbox' }) : null,
       audio: c.audio ? h('input', { type: 'checkbox', checked: true }) : null,
       negative: c.negative ? h('input', { placeholder: 'e.g. extra fingers, flicker, warped face' }) : null,
@@ -111,24 +131,66 @@ export async function genPanel({ kind, shot = null, prompt = '', modelId = null,
     controlsBox.replaceChildren(h('div', { class: 'grid g2' },
       ctl.aspect && field('Aspect ratio', ctl.aspect), ctl.size && field('Size', ctl.size), ctl.quality && field('Quality', ctl.quality),
       ctl.resolution && field('Resolution', ctl.resolution),
-      ctl.duration && field(`Duration (${c.duration.min}–${c.duration.max} s)`, ctl.duration),
+      ctl.duration && field(c.duration.undocumented ? 'Duration (seconds; range not documented by iCreat)' : `Duration (${c.duration.min}–${c.duration.max} s)`, ctl.duration),
+      c.duration?.fixed ? h('div', { class: 'small muted', style: { alignSelf: 'center' } }, `Duration: always ${c.duration.fixed} s`) : null,
       ctl.count && field('Number of images', ctl.count, 'Each image is a separate paid request.')),
     ctl.auto ? h('label', { class: 'toggle', style: { marginBottom: '10px' } }, ctl.auto, 'Let the model choose the duration') : null,
     ctl.audio ? h('label', { class: 'toggle', style: { marginBottom: '10px' } }, ctl.audio, 'Generate native audio') : null,
     ctl.negative && field('Negative prompt', ctl.negative));
     info.replaceChildren(h('div', { class: 'row', style: { margin: '8px 0' } }, chip(m.status), m.spicy ? chip('Spicy', 'spicy') : null, chip(m.idSource === 'confirmed' ? 'ID confirmed' : 'ID from docs URL', m.idSource === 'confirmed' ? 'ok' : 'warn'),
-      h('span', { class: 'chip' }, `Price: ${m.pricing || 'unavailable'}`), h('a', { class: 'chip', href: m.docs, target: '_blank', rel: 'noopener' }, 'Docs ↗')),
+      h('span', { class: 'chip' }, m.priceTable?.table ? `Price: ${Object.entries(m.priceTable.table).map(([k, v]) => `${k} $${v}`).join(' · ')}/${m.priceTable.unit}` : m.priceTable?.amount != null ? `Price: $${m.priceTable.amount}/${m.priceTable.unit}` : m.price ? `Price: from $${m.price.from}/${m.price.unit}` : 'Price: not listed'), h('a', { class: 'chip', href: m.docs, target: '_blank', rel: 'noopener' }, 'Docs ↗')),
     m.notes ? h('div', { class: 'tiny', style: { color: 'var(--warn)' } }, m.notes) : null,
     h('details', {}, h('summary', {}, 'Prompt guide for this model (not added to your prompt)'), h('div', { class: 'small muted', style: { marginTop: '6px' } }, m.playbook)));
     drawRefs(c);
   };
-  modelSel.onchange = renderControls;
+  const estBox = h('div', { class: 'tiny muted', style: { margin: '6px 0' } });
+  const readInput = () => ({
+    prompt: promptBox.value, aspect: ctl.aspect?.value, size: ctl.size?.value, quality: ctl.quality?.value, resolution: ctl.resolution?.value,
+    duration: ctl.auto?.checked ? -1 : ctl.duration ? Number(ctl.duration.value) : undefined, audio: ctl.audio ? ctl.audio.checked : undefined, negative: ctl.negative?.value,
+    references: refs.map((r) => ({ url: r.url, role: r.role })), firstFrame, lastFrame,
+  });
+  const updateEstimate = () => {
+    const m = cat.models.find((x) => x.id === modelSel.value);
+    if (m) estBox.textContent = estimate(m, readInput(), Number(ctl.count?.value || 1)).text;
+  };
+  controlsBox.addEventListener('input', updateEstimate);
+  controlsBox.addEventListener('change', updateEstimate);
+
+  const drawMode = async () => {
+    const mode = modes[kind];
+    const m = cat.models.find((x) => x.id === modelSel.value);
+    modeBox.replaceChildren(h('div', { class: 'tabs', style: { marginBottom: '4px' } },
+      [['manual', '✎ Manual'], ['director', '✦ AI Director']].map(([v, l]) => h('button', { class: `btn sm ${mode === v ? 'on' : ''}`, onclick: async () => {
+        modes = await api('PUT', '/api/modes', { project_id: pid, kind, mode: v }); if (b) b.modes = modes; drawMode();
+      } }, l))));
+    if (mode === 'manual') {
+      directorBox.replaceChildren();
+      callInfo.replaceChildren(h('span', { class: 'chip ok' }, `Calls: ${m?.name || 'the generation model'} only`), ' Your prompt is sent exactly as written. No Director call.');
+      return;
+    }
+    const { directors, default: def } = await loadDirectors();
+    const d = directors.find((x) => x.model_id === (b?.project.director_model || def)) || directors[0];
+    const request = h('textarea', { placeholder: 'Tell the Director what you want (or leave empty to improve your draft below)', style: { minHeight: '70px' } });
+    const ask = h('button', { class: 'btn sm' }, `✦ Write prompt with ${d?.label || 'Director'}`);
+    const notes = h('div', { class: 'tiny muted' });
+    ask.onclick = () => guard(ask, async () => {
+      const r = await api('POST', '/api/studio/assist', { project_id: pid, kind, model_id: modelSel.value, request: request.value, draft: promptBox.value, shot_id: shot?.id });
+      promptBox.value = r.prompt; notes.textContent = r.notes ? `Director: ${r.notes}` : '';
+      toast('Prompt written. Edit it freely before generating.', 'ok'); updateEstimate();
+    });
+    directorBox.replaceChildren(h('div', { class: 'card', style: { background: 'var(--bg2)', marginBottom: '10px' } }, field('Ask the Director', request), ask, notes));
+    callInfo.replaceChildren(h('span', { class: 'chip gold' }, `"Write prompt" calls ${d?.label || 'the Director'}`), ' "Generate" calls only the generation model.');
+  };
+  modelSel.onchange = () => { renderControls(); updateEstimate(); drawMode(); };
   renderControls();
+  updateEstimate();
+  drawMode();
 
   const showJob = (job) => {
     const tile = h('div', { class: 'card', style: { padding: '8px' } }, h('div', { class: 'row' }, h('span', { class: 'spin' }), h('span', { class: 'tiny' }, `${job.status} · ${job.id.slice(-6)}`)));
     results.prepend(tile);
     watchJob(job, async (done) => {
+      if (done?.status === 'store_failed') { storeFailed(tile, done, (j) => { tile.remove(); showJob(j); }); return; }
       if (done?.status !== 'completed') { tile.replaceChildren(h('div', { class: 'tiny', style: { color: 'var(--err)' } }, `${done?.status}: ${done?.error || 'no details'}`)); return; }
       const nb = await loadProject(true).catch(() => null);
       const ids = JSON.parse(done.result || '{}').assetIds || [];
@@ -141,29 +203,37 @@ export async function genPanel({ kind, shot = null, prompt = '', modelId = null,
     });
     if (job.status === 'failed' || job.status === 'unknown') tile.replaceChildren(h('div', { class: 'tiny', style: { color: job.status === 'failed' ? 'var(--err)' : 'var(--warn)' } },
       job.status === 'unknown' ? 'The request may or may not have reached iCreat. It was not resent, to avoid paying twice. Check your iCreat console before retrying.' : `Failed: ${job.error}`));
+    if (job.status === 'store_failed') storeFailed(tile, job, showJob);
   };
 
   const go = h('button', { class: 'btn primary block' }, kind === 'video' ? 'Generate video' : 'Generate image');
   go.onclick = () => guard(go, async () => {
+    if (go.dataset.busy) return;
     const m = cat.models.find((x) => x.id === modelSel.value);
     if (!m) throw new Error('Choose a model');
-    const input = {
-      prompt: promptBox.value, aspect: ctl.aspect?.value, size: ctl.size?.value, quality: ctl.quality?.value, resolution: ctl.resolution?.value,
-      duration: ctl.auto?.checked ? -1 : Number(ctl.duration?.value), audio: ctl.audio ? ctl.audio.checked : undefined, negative: ctl.negative?.value,
-      references: refs.map((r) => ({ url: r.url, role: r.role })), firstFrame, lastFrame,
-    };
+    const input = readInput();
     const n = Number(ctl.count?.value || 1);
+    const est = estimate(m, input, n);
+    go.dataset.busy = '1';
+    setTimeout(() => { delete go.dataset.busy; }, 4000);
+    if (!confirm(`Send ${n > 1 ? `${n} paid requests` : 'a paid request'} to ${m.name}?\n${est.text}`)) return;
     status.textContent = '';
     for (let i = 0; i < n; i++) {
-      const r = await api('POST', '/api/jobs', { idemKey: uid(), model_id: m.id, input, project_id: b?.project.id, shot_id: shot?.id });
+      const r = await api('POST', '/api/jobs', { idemKey: uid(), model_id: m.id, input, project_id: b?.project.id, shot_id: shot?.id, mode: modes[kind] });
       showJob(r.job);
     }
-    status.textContent = 'Submitted. You can leave this page: the server keeps checking every 5 minutes.';
+    status.textContent = 'Submitted. The result is downloaded into your Studio automatically. You can leave this page.';
   });
 
   return h('div', { class: 'stack' },
     h('label', { class: 'toggle spicy' }, spicyOnly, h('span', {}, h('b', {}, 'Spicy Mode'), h('div', { class: 'tiny muted' }, 'Shows only Spicy model variants. Your prompt is never changed.'))),
-    field('Model', modelSel), info, field('Prompt', promptBox), controlsBox, refsBox, go, status, results);
+    modeBox, callInfo, field('Model', modelSel), info, directorBox, field('Prompt', promptBox), controlsBox, refsBox, estBox, go, status, results);
+}
+
+function storeFailed(tile, job, again) {
+  const retry = h('button', { class: 'btn sm' }, 'Retry download');
+  retry.onclick = () => guard(retry, async () => { const r = await api('POST', `/api/jobs/${job.id}/store`, {}); again(r.job); });
+  tile.replaceChildren(h('div', { class: 'tiny', style: { color: 'var(--warn)' } }, `Generated, but not saved yet: ${job.error}`), retry);
 }
 
 async function studioView(kind) {

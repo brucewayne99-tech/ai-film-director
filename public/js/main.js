@@ -5,10 +5,13 @@ import { storyboardView } from './views/storyboard.js';
 import { imageStudioView, videoStudioView } from './views/studio.js';
 import { timelineView, audioView } from './views/timeline.js';
 import { modelsView, assetsView, charactersView, settingsView } from './views/library.js';
+import { episodesView } from './views/episodes.js';
+import { instructionsView } from './views/instructions.js';
 
 const NAV = [
   ['dashboard', '◉', 'Dashboard', dashboardView],
   ['director', '✦', 'AI Director', directorView],
+  ['episodes', '▶▶', 'Episodes', episodesView],
   ['image', '▧', 'Image Studio', imageStudioView],
   ['video', '▶', 'Video Studio', videoStudioView],
   ['models', '◈', 'Model Library', modelsView],
@@ -18,9 +21,10 @@ const NAV = [
   ['storyboard', '▣', 'Storyboard', storyboardView],
   ['timeline', '═', 'Timeline', timelineView],
   ['audio', '♪', 'Audio Studio', audioView],
+  ['instructions', '✎', 'Director Instructions', instructionsView],
   ['settings', '⚙', 'Settings', settingsView],
 ];
-const MOBILE = ['dashboard', 'director', 'storyboard', 'image'];
+const MOBILE = ['dashboard', 'director', 'episodes', 'image'];
 
 function moreSheet() {
   const bg = h('div', { class: 'sheet-bg', onclick: (e) => { if (e.target === bg) bg.remove(); } },
@@ -31,7 +35,7 @@ function moreSheet() {
 
 let renderToken = 0;
 async function render() {
-  const route = (location.hash.replace(/^#\/?/, '') || 'dashboard').split('/')[0];
+  const route = (location.hash.replace(/^#\/?/, '') || 'dashboard').split(/[/?]/)[0];
   const app = $('#app');
   if (!state.token || route === 'login') { app.replaceChildren(loginView()); return; }
   const entry = NAV.find((n) => n[0] === route) || NAV[0];

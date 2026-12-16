@@ -147,17 +147,18 @@ export function mediaEl(asset, aspect) {
 
 // Polls unfinished jobs while the app is open. The server cron also polls every 5 minutes.
 const watched = new Map();
+export const PENDING = ['submitted', 'processing', 'storing'];
 export function watchJob(job, onDone) {
-  if (!job || !['submitted', 'processing'].includes(job.status)) { onDone?.(job); return; }
+  if (!job || !PENDING.includes(job.status)) { onDone?.(job); return; }
   watched.set(job.id, onDone);
 }
 setInterval(async () => {
   for (const [id, cb] of [...watched]) {
     try {
       const { job } = await api('POST', `/api/jobs/${id}/refresh`, {});
-      if (!['submitted', 'processing'].includes(job.status)) {
+      if (!PENDING.includes(job.status)) {
         watched.delete(id);
-        toast(job.status === 'completed' ? 'Generation finished' : `Generation ${job.status}: ${job.error || ''}`, job.status === 'completed' ? 'ok' : 'err');
+        toast(job.status === 'completed' ? 'Generation finished and saved to your Studio' : `Generation ${job.status.replace('_', ' ')}: ${job.error || ''}`, job.status === 'completed' ? 'ok' : 'err');
         cb?.(job);
       }
     } catch { /* retried on next tick */ }
@@ -165,5 +166,46 @@ setInterval(async () => {
 }, 5000);
 export const watching = () => watched.size;
 
-export const STATUS_CHIP = { ready: 'ok', beta: 'warn', listed: '', tested: 'ok', untested: '', unreachable: 'err', completed: 'ok', failed: 'err', unknown: 'warn', submitted: 'gold', processing: 'gold', queued: '' };
+export const STATUS_CHIP = { storing: 'gold', store_failed: 'err', ready: 'ok', beta: 'warn', listed: '', tested: 'ok', untested: '', unreachable: 'err', completed: 'ok', failed: 'err', unknown: 'warn', submitted: 'gold', processing: 'gold', queued: '' };
 export const chip = (text, kind = STATUS_CHIP[text] ?? '') => h('span', { class: `chip ${kind}` }, text);
+
+// ----- pricing -----
+let overrides = null;
+export async function loadOverrides(force) {
+  if (force || !overrides) overrides = Object.fromEntries((await api('GET', '/api/pricing')).overrides.map((o) => [o.model_id, o]));
+  return overrides;
+}
+// Price used for estimates: your manual override first, then the per-resolution/size table from the model page,
+// then the pricing table. Values are list prices; iCreat's "from" price may be lower.
+const tier = (size) => {
+  const dims = String(size || '').split(/[x*×]/).map(Number);
+  const max = Math.max(...dims.filter(Boolean), 0);
+  return /^[124]K$/.test(size) ? size : max >= 3000 ? '4K' : max >= 1800 ? '2K' : '1K';
+};
+export function priceOf(model, input = {}, ov = overrides || {}) {
+  const o = ov[model.id];
+  if (o) return { amount: o.price, unit: o.unit, label: `$${o.price}/${o.unit} (your price${o.note ? `: ${o.note}` : ''})`, source: 'override' };
+  const t = model.priceTable;
+  if (t) {
+    if (t.amount != null) return { amount: t.amount, unit: t.unit, label: `$${t.amount}/${t.unit} (iCreat model page${t.note ? `; ${t.note}` : ''})`, source: 'model page' };
+    const key = t.by === 'resolution' ? input.resolution : t.by === 'size' ? input.size : t.by === 'sizeTier' ? tier(input.size) : t.by === 'gpt' ? `${tier(input.size)}|${input.quality || 'medium'}` : null;
+    const all = Object.entries(t.table).map(([k, v]) => `${k} $${v}`).join(', ');
+    if (key && t.table[key] != null) return { amount: t.table[key], unit: t.unit, label: `$${t.table[key]}/${t.unit} at ${key} (iCreat model page${t.note ? `; ${t.note}` : ''})`, source: 'model page', all };
+    return { amount: null, unit: t.unit, label: `${all} per ${t.unit} (iCreat model page)`, source: 'model page', all };
+  }
+  const p = model.price;
+  if (p && (p.listed != null || p.from != null)) return { amount: p.listed ?? p.from, unit: p.unit, label: `$${p.listed}/${p.unit} list${p.from != null ? `, from $${p.from}` : ''} (iCreat pricing page)`, source: 'icreat' };
+  return null;
+}
+export function estimate(model, input, count = 1) {
+  const p = priceOf(model, input);
+  if (!p) return { text: 'Estimate unavailable: iCreat lists no price for this model.', amount: null };
+  const dur = model.controls?.duration?.fixed || Number(input.duration);
+  let amount = null;
+  if (p.amount != null && p.unit === 'second' && dur > 0) amount = p.amount * dur * count;
+  else if (p.amount != null && (p.unit === 'image' || p.unit === 'video')) amount = p.amount * count;
+  if (amount == null) return { text: `Price: ${p.label}.${input.duration === -1 ? ' Auto duration: the cost is known after generation.' : ''}`, amount: null };
+  const from = model.price?.from != null && p.source === 'model page' ? ` iCreat lists prices from $${model.price.from}/${model.price.unit}.` : '';
+  return { text: `Estimated cost ≈ $${amount.toFixed(3)} (${p.label}).${from} The real charge is shown after generation.`, amount };
+}
+export const dl = (url) => (url.includes('/media/') ? `${url}${url.includes('?') ? '&' : '?'}download=1` : url);

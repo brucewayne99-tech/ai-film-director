@@ -20,6 +20,9 @@ globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   if (u.startsWith('https://api.icreat.ai/v1/chat/completions')) {
     const body = JSON.parse(init.body);
+    if (String(body.messages?.[0]?.content || '').includes('"prompt": "the prompt for the generation model')) {
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ prompt: 'Rain streaks down the window; Lina, 27, long dark wavy hair, red-white striped sweater, turns slowly toward camera, warm lamp light, slow push-in.', notes: 'Kept your idea, added camera and light.' }) } }] });
+    }
     if (body.max_tokens === 40 || body.max_tokens === 80) {
       if (body.tools) return Response.json({ choices: [{ message: { tool_calls: [{ function: { name: 'ping', arguments: '{"value":1}' } }] } }] });
       return Response.json({ choices: [{ message: { content: '{"ok": true}' } }] });
