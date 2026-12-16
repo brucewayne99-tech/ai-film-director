@@ -41,6 +41,14 @@ export async function upsertCharacter(db, projectId, a) {
   return id;
 }
 
+async function clipByNumber(db, projectId, episodeNumber, clipNumber) {
+  const ep = await first(db, 'SELECT id FROM episodes WHERE project_id = ? AND number = ?', projectId, Number(episodeNumber));
+  if (!ep) throw bad(`Episode ${episodeNumber} not found`);
+  const c = await first(db, 'SELECT * FROM clips WHERE episode_id = ? ORDER BY position LIMIT 1 OFFSET ?', ep.id, Number(clipNumber) - 1);
+  if (!c) throw bad(`Clip ${clipNumber} of episode ${episodeNumber} not found`);
+  return c;
+}
+
 async function findShot(db, projectId, shotId) {
   return first(db, "SELECT * FROM shots WHERE project_id = ? AND (id = ? OR json_extract(data, '$.id') = ?)", projectId, shotId, shotId);
 }
@@ -142,6 +150,60 @@ export async function applyAction(env, db, projectId, a, { author, origin }) {
       const { shot, input } = await compileGeneration(db, projectId, a);
       const { job, duplicate } = await createJob(env, db, { idemKey: a._idemKey, projectId, shotId: shot.id, modelId: a.modelId, input, origin });
       return duplicate ? `Already submitted as ${job.id}` : `Job ${job.id}: ${job.status}${job.error ? ` (${job.error})` : ''}`;
+    }
+    case 'plan_episode': {
+      const { createEpisode, saveScene } = await import('../routes/episodes.js');
+      const model = a.modelId ? getModel(a.modelId) : null;
+      const seconds = Number(a.clipSeconds) || 5;
+      const ep = await createEpisode(db, projectId, { title: a.title, clips: 0, clip_seconds: seconds, model_id: model?.id, settings: a.params || {} });
+      const epId = ep.episode.id;
+      const scenes = Array.isArray(a.scenes) ? a.scenes.slice(0, 60) : [];
+      for (const sc of scenes) await saveScene(db, epId, { title: sc.title, location: sc.location, time_of_day: sc.timeOfDay, summary: sc.summary });
+      const sceneRows = await all(db, 'SELECT id FROM scenes WHERE episode_id = ? ORDER BY position', epId);
+      const chars = await all(db, 'SELECT c.id, c.name FROM characters c JOIN project_characters pc ON pc.character_id = c.id WHERE pc.project_id = ?', projectId);
+      let pos = 0;
+      for (const c of a.clips) {
+        const m = getModel(c.modelId || a.modelId) || null;
+        const ids = (Array.isArray(c.characters) ? c.characters : []).map((n) => chars.find((x) => x.name.toLowerCase() === String(n).toLowerCase())?.id).filter(Boolean);
+        await run(db, `INSERT INTO clips (id, episode_id, project_id, position, prompt, model_id, settings, continuity, scene_id, characters, title, notes, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, uid('clp_'), epId, projectId, pos, String(c.prompt).slice(0, 12000), m?.id || null,
+        JSON.stringify({ ...(a.params || {}), duration: Number(c.seconds) || seconds }), pos === 0 && !c.continuity ? 'new_scene' : (c.continuity || 'continuous'),
+        sceneRows[Number(c.scene) - 1]?.id || null, JSON.stringify(ids), String(c.title || '').slice(0, 200), String(c.notes || '').slice(0, 2000), now());
+        pos++;
+      }
+      return `Episode "${ep.episode.title}" planned: ${scenes.length} scenes, ${a.clips.length} clips`;
+    }
+    case 'update_clip': {
+      const c = await clipByNumber(db, projectId, a.episode, a.clip);
+      const ch = a.changes || {};
+      const { updateClip } = await import('../routes/episodes.js');
+      const body = {};
+      if (typeof ch.prompt === 'string') body.prompt = ch.prompt;
+      if (ch.modelId) body.model_id = ch.modelId;
+      if (ch.continuity) body.continuity = ch.continuity;
+      if (typeof ch.notes === 'string') body.notes = ch.notes;
+      if (typeof ch.title === 'string') body.title = ch.title;
+      if (ch.seconds) body.settings = { ...parse(c.settings, {}), duration: Number(ch.seconds) };
+      if (Array.isArray(ch.characters)) {
+        const chars = await all(db, 'SELECT c.id, c.name FROM characters c JOIN project_characters pc ON pc.character_id = c.id WHERE pc.project_id = ?', projectId);
+        body.characters = ch.characters.map((n) => chars.find((x) => x.name.toLowerCase() === String(n).toLowerCase())?.id).filter(Boolean);
+      }
+      await snapshot(db, projectId, `clip:${c.id}`, c, author);
+      await updateClip(db, c.id, body);
+      return `Episode ${a.episode} clip ${a.clip} updated (${Object.keys(body).join(', ')})`;
+    }
+    case 'generate_clip': {
+      const c = await clipByNumber(db, projectId, a.episode, a.clip);
+      const { generateClip } = await import('../routes/episodes.js');
+      const r = await generateClip(env, db, c.id, { idemKey: a._idemKey, mode: 'director' }, origin);
+      return r.duplicate ? `Already submitted as ${r.job.id}` : `Job ${r.job.id}: ${r.job.status}${r.job.error ? ` (${r.job.error})` : ''}${r.plan.notes.length ? ` Notes: ${r.plan.notes.join(' ')}` : ''}`;
+    }
+    case 'review': {
+      let target = a.shotId || '';
+      if (a.target === 'clip') { const c = await clipByNumber(db, projectId, a.episode, a.clip); target = `Episode ${a.episode}, clip ${a.clip}`; await run(db, 'UPDATE clips SET notes = ? WHERE id = ?', `Director review (${a.verdict}): ${(a.issues || []).join('; ')} ${a.suggestion || ''}`.slice(0, 4000), c.id); }
+      await run(db, 'INSERT INTO continuity (id, project_id, shot_id, issue, fix, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+        uid('ct_'), projectId, null, `[${a.verdict}] ${target}: ${(Array.isArray(a.issues) ? a.issues : []).join('; ')}`.slice(0, 2000), String(a.suggestion || '').slice(0, 2000), now());
+      return `Review saved for ${target}: ${a.verdict}`;
     }
     default: throw bad('Unknown action');
   }

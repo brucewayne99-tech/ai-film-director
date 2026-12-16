@@ -6,7 +6,8 @@ import { icreat } from '../lib/icreat.js';
 import { checkMediaUrl } from '../lib/urls.js';
 import { getModel, usable } from '../catalog/models.js';
 import { controlsFor } from '../catalog/adapters.js';
-import { CONTRACT, BILLABLE, buildContext, validateResponse } from '../director/core.js';
+import { CONTRACT, BILLABLE, STAGES, buildContext, validateResponse } from '../director/core.js';
+import { dailyLimit, spentToday } from './jobs.js';
 import { effectiveConfig, systemPrompt } from '../director/config.js';
 import { runDirector } from '../director/adapter.js';
 import { applyAction, upsertCharacter } from '../director/apply.js';
@@ -54,9 +55,44 @@ export async function deleteProject(db, id) {
   await run(db, 'DELETE FROM projects WHERE id = ?', id);
 }
 
-export const modelSummary = () => usable().map((x) => ({
+const priceText = (m) => {
+  const t = m.priceTable;
+  if (t?.amount != null) return `$${t.amount}/${t.unit}`;
+  if (t?.table) return `${Object.entries(t.table).map(([k, v]) => `${k} $${v}`).join(', ')} per ${t.unit}`;
+  return m.price?.listed != null ? `$${m.price.listed}/${m.price.unit}` : null;
+};
+export const modelSummary = (checks = {}) => usable().map((x) => ({
   id: x.id, kind: x.tasks.some((t) => t.includes('video')) ? 'video' : 'image', tasks: x.tasks, controls: controlsFor(x), playbook: x.playbook,
+  verification: checks[x.id]?.successes ? 'verified' : x.status === 'ready' ? 'documented' : 'experimental', price: priceText(x),
 }));
+
+// Compact episode data for the Director: scenes, clips, continuity, takes and the last job of each clip.
+async function episodesForDirector(db, projectId) {
+  const eps = await all(db, 'SELECT * FROM episodes WHERE project_id = ? ORDER BY number', projectId);
+  const chars = await all(db, 'SELECT c.id, c.name FROM characters c JOIN project_characters pc ON pc.character_id = c.id WHERE pc.project_id = ?', projectId);
+  const out = [];
+  for (const e of eps.slice(0, 20)) {
+    const scenes = await all(db, 'SELECT * FROM scenes WHERE episode_id = ? ORDER BY position', e.id);
+    const clips = await all(db, `SELECT c.*, (SELECT COUNT(*) FROM clip_takes t WHERE t.clip_id = c.id) AS takes FROM clips c WHERE c.episode_id = ? ORDER BY c.position`, e.id);
+    const jobs = await all(db, 'SELECT clip_id, status, error, cost_usd, created_at FROM jobs WHERE episode_id = ? ORDER BY created_at DESC', e.id);
+    out.push({ ...e, scenes, clips: clips.map((c) => ({ ...c, settings: parse(c.settings, {}), approved: Boolean(c.approved), locked: Boolean(c.locked),
+      scene_number: scenes.findIndex((s) => s.id === c.scene_id) + 1 || null,
+      character_names: parse(c.characters, []).map((id) => chars.find((x) => x.id === id)?.name).filter(Boolean),
+      last_job: jobs.find((j) => j.clip_id === c.id) || null })) });
+  }
+  return out;
+}
+
+// Records Director token use. Cost uses the Director's listed per-million-token price when known (an estimate).
+async function recordUsage(db, projectId, director, purpose, usage) {
+  const list = (Array.isArray(usage) ? usage : [usage]).filter(Boolean);
+  const pt = list.reduce((s, u) => s + (u.prompt_tokens ?? u.input_tokens ?? 0), 0);
+  const ct = list.reduce((s, u) => s + (u.completion_tokens ?? u.output_tokens ?? 0), 0);
+  const m = String(director.price || '').match(/\$([\d.]+)\s*\/\s*M/i);
+  const cost = m ? ((pt + ct) * Number(m[1])) / 1e6 : null;
+  await run(db, 'INSERT INTO director_usage (id, project_id, director_model, purpose, prompt_tokens, completion_tokens, cost_usd, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    uid('du_'), projectId, director.model_id, purpose, pt, ct, cost, now());
+}
 
 function isUsableModel(modelId, kind) {
   const model = getModel(modelId);
@@ -80,13 +116,20 @@ export async function talkToDirector(env, db, projectId, body, origin) {
     userMsgId, projectId, director.model_id, 'user', message, now());
 
   const cfg = await effectiveConfig(db, projectId, director.model_id);
-  const context = buildContext({ ...data, spicyText: cfg.spicy, models: modelSummary(), history: data.messages.slice(-10).map((m) => ({ role: m.role, content: m.content })) });
-  const out = await runDirector({ client: icreat(env), director, system: systemPrompt(cfg, CONTRACT), context, userMessage: message, validate: (raw) => validateResponse(raw, { isUsableModel }) });
+  const stage = STAGES[body.stage] ? body.stage : 'auto';
+  const checks = Object.fromEntries((await all(db, 'SELECT * FROM model_checks')).map((c) => [c.model_id, c]));
+  const spent = await first(db, 'SELECT COALESCE(SUM(cost_usd), 0) AS cost FROM jobs WHERE project_id = ?', projectId);
+  const spend = { projectSpentUSD: Number(spent?.cost || 0), dailyLimitUSD: await dailyLimit(db), spentTodayUSD: await spentToday(db) };
+  const context = buildContext({ ...data, spicyText: cfg.spicy, models: modelSummary(checks), episodes: await episodesForDirector(db, projectId), spend, stage,
+    history: data.messages.slice(-10).map((m) => ({ role: m.role, content: m.content })) });
+  const out = await runDirector({ client: icreat(env), director, system: systemPrompt(cfg, CONTRACT), context, userMessage: message,
+    validate: (raw) => validateResponse(raw, { isUsableModel, allowed: STAGES[stage].actions }) });
+  await recordUsage(db, projectId, director, `director:${stage}`, out.usage).catch(() => {});
 
   const msgId = uid('msg_');
   await run(db, 'INSERT INTO director_messages (id, project_id, director_model, role, content, data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
     msgId, projectId, director.model_id, 'director', out.reply,
-    JSON.stringify({ questions: out.questions, rejected: out.rejected, strategy: out.strategy, usage: out.usage }), now());
+    JSON.stringify({ questions: out.questions, rejected: out.rejected, strategy: out.strategy, usage: out.usage, stage }), now());
 
   const autoApply = data.project.automation === 'assist';
   const results = [];
