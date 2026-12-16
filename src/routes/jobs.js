@@ -86,7 +86,11 @@ export async function storeJob(env, db, job, data) {
   const claim = await run(db, `UPDATE jobs SET status = 'storing', updated_at = ? WHERE id = ? AND (status IN ('submitted','processing','store_failed')
     OR (status = 'storing' AND updated_at < ?))`, now(), job.id, new Date(Date.now() - 10 * 60_000).toISOString());
   if (!claim?.meta?.changes) return first(db, 'SELECT * FROM jobs WHERE id = ?', job.id);
-  const urls = outputs(data.result);
+  let resources = outputs(data);
+  if (!resources.length) {
+    try { resources = outputs(await icreat(env).getResult(job.provider_task_id)); } catch { /* retain the original result for a useful storage error */ }
+  }
+  const urls = resources.map((x) => x.download_url || x.url);
   const cost = Number.isFinite(Number(data.costUSD)) ? Number(data.costUSD) : null;
   const fail = async (msg) => {
     await run(db, "UPDATE jobs SET status = 'store_failed', cost_usd = COALESCE(?, cost_usd), result = ?, error = ?, updated_at = ? WHERE id = ?",
@@ -97,11 +101,40 @@ export async function storeJob(env, db, job, data) {
   if (!urls.length) return fail('iCreat reported success but returned no file URL.');
   const req = parse(job.request, {});
   const stored = [];
-  for (const url of urls) {
-    let res;
-    try { res = await fetch(url); } catch (e) { return fail(`Download failed: ${e.message}. Tap "Retry download".`); }
-    if (res.status === 403 || res.status === 404 || res.status === 410) return fail(`The iCreat file link is no longer available (HTTP ${res.status}). Retrying asks iCreat for a fresh link.`);
-    if (!res.ok) return fail(`Download failed with HTTP ${res.status}. Tap "Retry download".`);
+  let refreshedResources = null;
+  for (let index = 0; index < resources.length; index++) {
+    const resource = resources[index];
+    const candidates = [...new Set([resource.download_url, resource.url].filter((u) => typeof u === 'string' && u.startsWith('https://')))];
+    let res = null, usedUrl = null, lastStatus = null, lastError = null;
+    for (const candidate of candidates) {
+      try {
+        const attempt = await fetch(candidate, { redirect: 'follow' });
+        if (attempt.ok) { res = attempt; usedUrl = candidate; break; }
+        lastStatus = attempt.status;
+      } catch (e) { lastError = e; }
+    }
+    // If the original signed CDN link has expired, ask iCreat for a fresh result URL once.
+    if (!res && [403, 404, 410].includes(lastStatus)) {
+      if (!refreshedResources) {
+        try { refreshedResources = outputs(await icreat(env).getResult(job.provider_task_id)); }
+        catch { try { refreshedResources = outputs(await icreat(env).result(job.provider_task_id)); } catch { refreshedResources = []; } }
+      }
+      const fresh = refreshedResources[index];
+      const freshCandidates = [...new Set([fresh?.download_url, fresh?.url].filter((u) => typeof u === 'string' && u.startsWith('https://')))]
+        .filter((u) => !candidates.includes(u));
+      for (const candidate of freshCandidates) {
+        try {
+          const attempt = await fetch(candidate, { redirect: 'follow' });
+          if (attempt.ok) { res = attempt; usedUrl = candidate; break; }
+          lastStatus = attempt.status;
+        } catch (e) { lastError = e; }
+      }
+    }
+    if (!res) {
+      if (lastError && !lastStatus) return fail(`Download failed: ${lastError.message}. Tap Retry download.`);
+      if ([403, 404, 410].includes(lastStatus)) return fail(`iCreat returned an expired or inaccessible file link (HTTP ${lastStatus}) even after refreshing the result. No new generation was submitted.`);
+      return fail(`Download failed with HTTP ${lastStatus || 'unknown'}. Tap Retry download.`);
+    }
     const bytes = await res.arrayBuffer();
     const kind = sniff(bytes, job.task_type);
     if (!kind || !bytes.byteLength) return fail('The downloaded file is not a valid image or video.');
@@ -110,7 +143,7 @@ export async function storeJob(env, db, job, data) {
     await env.MEDIA.put(key, bytes, { httpMetadata: { contentType: kind.type } });
     const head = env.MEDIA.head ? await env.MEDIA.head(key) : { size: bytes.byteLength };
     if (!head || head.size !== bytes.byteLength) return fail('The file could not be verified in storage. Tap "Retry download".');
-    stored.push({ assetId, key, url: req.origin ? `${req.origin}/media/${key}` : `/media/${key}`, providerUrl: url, bytes: bytes.byteLength, type: kind.type });
+    stored.push({ assetId, key, url: req.origin ? `${req.origin}/media/${key}` : `/media/${key}`, providerUrl: usedUrl, bytes: bytes.byteLength, type: kind.type });
   }
   for (const s of stored) {
     await run(db, `INSERT INTO assets (id, project_id, shot_id, kind, url, media_key, model_id, job_id, prompt, meta, created_at)
