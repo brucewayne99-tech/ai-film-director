@@ -179,6 +179,16 @@ route('POST', '/api/episodes/:eid/clips', async ({ env, p, body }) => E.addClip(
 route('PATCH', '/api/clips/:cid', async ({ env, p, body }) => E.updateClip(needDb(env), p.cid, body));
 route('POST', '/api/clips/:cid/move', async ({ env, p, body }) => E.moveClip(needDb(env), p.cid, Number(body.dir) < 0 ? -1 : 1));
 route('DELETE', '/api/clips/:cid', async ({ env, p }) => E.deleteClip(needDb(env), p.cid));
+route('PUT', '/api/episodes/:eid/order', async ({ env, p, body }) => E.reorderClips(needDb(env), p.eid, body.ids));
+route('POST', '/api/episodes/:eid/scenes', async ({ env, p, body }) => E.saveScene(needDb(env), p.eid, body));
+route('PATCH', '/api/episodes/:eid/scenes/:sid', async ({ env, p, body }) => E.saveScene(needDb(env), p.eid, body, p.sid));
+route('DELETE', '/api/episodes/:eid/scenes/:sid', async ({ env, p }) => E.deleteScene(needDb(env), p.eid, p.sid));
+route('POST', '/api/episodes/:eid/exports', async ({ env, p, body }) => E.saveExport(needDb(env), p.eid, body));
+// Free: shows what a clip generation would send (continuity, references) without sending it.
+route('GET', '/api/clips/:cid/plan', async ({ env, p }) => {
+  const plan = await E.planClip(needDb(env), p.cid);
+  return { input: plan.input, continuity: plan.continuity, firstFrameSource: plan.firstFrameSource, references: plan.references, notes: plan.notes, model: plan.model?.id || null };
+});
 route('POST', '/api/clips/:cid/generate', async ({ env, p, body, origin }) => E.generateClip(env, needDb(env), p.cid, body, origin));
 
 // Pricing and spending
