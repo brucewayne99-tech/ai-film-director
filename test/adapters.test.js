@@ -117,3 +117,11 @@ test('Owner-supplied docs: HappyWan R2V Spicy, Hy Image 3.5, Seedream 5.5 Spicy'
   assert.deepEqual(hy, { size: '2048x2048', messages: [{ role: 'user', content: [{ type: 'text', text: 'x' }, { type: 'image_url', image_url: { url: ref } }] }] });
   assert.deepEqual(buildPayload(getModel('seedream-5.5/text-to-image-global'), { prompt: 'x', size: '1530x2720' }), { prompt: 'x', size: '1530x2720', watermark: false, output_format: 'png' });
 });
+
+test('Custom size/ratio/resolution values pass through only when marked custom', () => {
+  const m = getModel('hy-image-3.5-preview-global');
+  assert.throws(() => buildPayload(m, { prompt: 'x', size: '1536x1024' }), /Size/);
+  assert.equal(buildPayload(m, { prompt: 'x', size: '1536x1024', custom: true }).size, '1536x1024');
+  assert.throws(() => buildPayload(m, { prompt: 'x', size: 'bad value;', custom: true }), /Size/);
+  assert.throws(() => buildPayload(m, { prompt: 'x', size: '1536x1024' }), /Size/, 'custom flag does not leak to the next call');
+});

@@ -13,9 +13,12 @@ function prompt(input, max = 8000) {
   if (p.length > max) throw bad(`Prompt is too long for this model (max ${max} characters)`);
   return p;
 }
+// The owner can type a custom value for any size, ratio or resolution; iCreat then decides if it is valid.
+let customAllowed = false;
 function pick(v, list, label) {
-  if (!list.includes(v)) throw bad(`${label} must be one of: ${list.join(', ')}`);
-  return v;
+  if (list.includes(v)) return v;
+  if (customAllowed && /^[\w.*:x×-]{1,24}$/.test(String(v ?? ''))) return String(v).replace('×', 'x');
+  throw bad(`${label} must be one of: ${list.join(', ')}`);
 }
 function duration(input, d) {
   if (d.fixed) return d.fixed;
@@ -184,7 +187,8 @@ export const headersFor = (model) => FAMILIES[model?.family]?.headers || null;
 export function buildPayload(model, input) {
   const f = model?.family && FAMILIES[model.family];
   if (!f || model.status === 'listed') throw bad(`${model?.name || 'This model'} is in the catalog but its request format is not documented, so it cannot generate yet`);
-  return f.build(input, model.cfg || {});
+  customAllowed = input.custom === true;
+  try { return f.build(input, model.cfg || {}); } finally { customAllowed = false; }
 }
 
 // Kept for older imports.

@@ -1,4 +1,4 @@
-import { h, state, api, toast, guard, field, select, loadProject, loadCatalog, loadDirectors, loadOverrides, estimate, dl, setBundle, chip, uid, watchJob, uploadFile, filePicker, mediaEl, sheet, fmtCost, ago, PENDING } from '../core.js';
+import { h, state, api, toast, guard, field, select, selectCustom, loadProject, loadCatalog, loadDirectors, loadOverrides, estimate, dl, setBundle, chip, uid, watchJob, uploadFile, filePicker, mediaEl, sheet, fmtCost, ago, PENDING } from '../core.js';
 import { header } from './common.js';
 
 const isVideoModel = (m) => m.tasks.some((t) => t.includes('video'));
@@ -118,10 +118,10 @@ export async function genPanel({ kind, shot = null, prompt = '', modelId = null,
     const c = m.controls || {};
     const asp = b?.project.aspect;
     ctl = {
-      aspect: c.aspects?.length ? select(c.aspects, c.aspects.includes(asp) ? asp : c.aspects[0]) : null,
-      size: c.sizes?.length ? select(c.sizes, c.sizes[0]) : null,
+      aspect: c.aspects?.length ? selectCustom(c.aspects, c.aspects.includes(asp) ? asp : c.aspects[0], 'e.g. 2:1') : null,
+      size: c.sizes?.length ? selectCustom(c.sizes, c.sizes[0], 'e.g. 1536x1024') : null,
       quality: c.qualities?.length ? select(c.qualities, c.qualities[0]) : null,
-      resolution: c.resolutions?.length ? select(c.resolutions, c.resolutions.at(-1)) : null,
+      resolution: c.resolutions?.length ? selectCustom(c.resolutions, c.resolutions.at(-1), 'e.g. 1080p') : null,
       duration: c.duration && !c.duration.fixed ? h('input', { type: 'number', min: c.duration.min, max: c.duration.max, value: Math.min(c.duration.max, Math.max(c.duration.min, shot?.data.seconds || 5)) }) : null,
       auto: c.duration?.allowAuto ? h('input', { type: 'checkbox' }) : null,
       audio: c.audio ? h('input', { type: 'checkbox', checked: true }) : null,
@@ -129,7 +129,7 @@ export async function genPanel({ kind, shot = null, prompt = '', modelId = null,
       count: kind === 'image' ? select(['1', '2', '3', '4'], '1') : null,
     };
     controlsBox.replaceChildren(h('div', { class: 'grid g2' },
-      ctl.aspect && field('Aspect ratio', ctl.aspect), ctl.size && field('Size', ctl.size), ctl.quality && field('Quality', ctl.quality),
+      ctl.aspect && field('Aspect ratio', ctl.aspect), ctl.size && field('Size', ctl.size, 'Choose Custom… to type any size; iCreat decides if it is valid.'), ctl.quality && field('Quality', ctl.quality),
       ctl.resolution && field('Resolution', ctl.resolution),
       ctl.duration && field(c.duration.undocumented ? 'Duration (seconds; range not documented by iCreat)' : `Duration (${c.duration.min}–${c.duration.max} s)`, ctl.duration),
       c.duration?.fixed ? h('div', { class: 'small muted', style: { alignSelf: 'center' } }, `Duration: always ${c.duration.fixed} s`) : null,
@@ -148,6 +148,7 @@ export async function genPanel({ kind, shot = null, prompt = '', modelId = null,
     prompt: promptBox.value, aspect: ctl.aspect?.value, size: ctl.size?.value, quality: ctl.quality?.value, resolution: ctl.resolution?.value,
     duration: ctl.auto?.checked ? -1 : ctl.duration ? Number(ctl.duration.value) : undefined, audio: ctl.audio ? ctl.audio.checked : undefined, negative: ctl.negative?.value,
     references: refs.map((r) => ({ url: r.url, role: r.role })), firstFrame, lastFrame,
+    custom: Boolean(ctl.aspect?.isCustom || ctl.size?.isCustom || ctl.resolution?.isCustom),
   });
   const updateEstimate = () => {
     const m = cat.models.find((x) => x.id === modelSel.value);

@@ -209,3 +209,17 @@ export function estimate(model, input, count = 1) {
   return { text: `Estimated cost ≈ $${amount.toFixed(3)} (${p.label}).${from} The real charge is shown after generation.`, amount };
 }
 export const dl = (url) => (url.includes('/media/') ? `${url}${url.includes('?') ? '&' : '?'}download=1` : url);
+
+// A select with a "Custom…" entry that reveals a text box. .value returns the custom text when used.
+export function selectCustom(options, value, placeholder = 'Type a value') {
+  const known = options.map(String);
+  const isCustom = value != null && value !== '' && !known.includes(String(value));
+  const sel = select([...options, ['__custom', 'Custom…']], isCustom ? '__custom' : value);
+  const txt = h('input', { placeholder, value: isCustom ? value : '', style: { marginTop: '6px', display: isCustom ? 'block' : 'none' } });
+  const wrap = h('div', {}, sel, txt);
+  sel.addEventListener('change', () => { txt.style.display = sel.value === '__custom' ? 'block' : 'none'; if (sel.value === '__custom') txt.focus(); });
+  Object.defineProperty(wrap, 'value', { get: () => (sel.value === '__custom' ? txt.value.trim() : sel.value) });
+  Object.defineProperty(wrap, 'isCustom', { get: () => sel.value === '__custom' });
+  wrap.addEventListener('input', () => wrap.dispatchEvent(new Event('change', { bubbles: true })));
+  return wrap;
+}

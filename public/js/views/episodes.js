@@ -1,4 +1,4 @@
-import { h, state, api, toast, guard, field, select, loadProject, loadCatalog, loadOverrides, estimate, dl, chip, uid, watchJob, uploadFile, sheet, ago, fmtCost, PENDING, confirmBox } from '../core.js';
+import { h, state, api, toast, guard, field, select, selectCustom, loadProject, loadCatalog, loadOverrides, estimate, dl, chip, uid, watchJob, uploadFile, sheet, ago, fmtCost, PENDING, confirmBox } from '../core.js';
 import { header, needProject } from './common.js';
 import { pickMedia, viewFull } from './studio.js';
 import { render } from './timeline.js';
@@ -11,9 +11,9 @@ function settingsEditor(model, settings, onChange) {
   const set = (k, v) => { settings[k] = v; onChange(); };
   const box = h('div', { class: 'grid g2' });
   if (!model) return h('p', { class: 'tiny muted' }, 'Choose a model to see its settings.');
-  if (c.aspects?.length) box.append(field('Aspect ratio', select(c.aspects, c.aspects.includes(settings.aspect) ? settings.aspect : (settings.aspect = c.aspects[0]), { onchange: (e) => set('aspect', e.target.value) })));
-  if (c.resolutions?.length) box.append(field('Resolution', select(c.resolutions, c.resolutions.includes(settings.resolution) ? settings.resolution : (settings.resolution = c.resolutions.at(-1)), { onchange: (e) => set('resolution', e.target.value) })));
-  if (c.sizes?.length) box.append(field('Size', select(c.sizes, c.sizes.includes(settings.size) ? settings.size : (settings.size = c.sizes[0]), { onchange: (e) => set('size', e.target.value) })));
+  if (c.aspects?.length) { if (!settings.aspect) settings.aspect = c.aspects[0]; const el = selectCustom(c.aspects, settings.aspect, 'e.g. 2:1'); el.addEventListener('change', () => { settings.aspect = el.value; settings.custom = !c.aspects.includes(el.value); onChange(); }); box.append(field('Aspect ratio', el)); }
+  if (c.resolutions?.length) { if (!settings.resolution) settings.resolution = c.resolutions.at(-1); const el = selectCustom(c.resolutions, settings.resolution, 'e.g. 1080p'); el.addEventListener('change', () => { settings.resolution = el.value; settings.custom = !c.resolutions.includes(el.value); onChange(); }); box.append(field('Resolution', el)); }
+  if (c.sizes?.length) { if (!settings.size) settings.size = c.sizes[0]; const el = selectCustom(c.sizes, settings.size, 'e.g. 1536x1024'); el.addEventListener('change', () => { settings.size = el.value; settings.custom = !c.sizes.includes(el.value); onChange(); }); box.append(field('Size', el)); }
   if (c.duration?.fixed) { settings.duration = c.duration.fixed; box.append(h('div', { class: 'small muted' }, `Duration: always ${c.duration.fixed} s`)); }
   else if (c.duration) {
     if (!(settings.duration >= c.duration.min && settings.duration <= c.duration.max) && settings.duration !== -1) settings.duration = Math.min(c.duration.max, Math.max(c.duration.min, Number(settings.duration) || 5));
