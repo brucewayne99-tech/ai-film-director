@@ -19,6 +19,7 @@ export function fakeR2() {
   return {
     store,
     put: async (key, body, opts) => { store.set(key, { body: Buffer.from(body instanceof ArrayBuffer ? body : await new Response(body).arrayBuffer()), type: opts?.httpMetadata?.contentType }); },
+    head: async (key) => { const o = store.get(key); return o ? { size: o.body.length } : null; },
     get: async (key) => {
       const o = store.get(key);
       if (!o) return null;

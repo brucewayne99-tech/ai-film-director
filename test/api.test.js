@@ -60,7 +60,7 @@ test('image job: payload compiled per model, prompt unchanged, idempotent, resul
   const calls = mockICreat(t, {
     [`${API}task/submit/`]: () => ({ task_id: 'tk1' }),
     [`${API}task/result`]: () => ({ status: 'SUCCEEDED', result: [{ type: 'Image', url: 'https://cdn.example.com/a.png' }], costUSD: 0.04 }),
-    'https://cdn.example.com/': () => new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'image/png' } }),
+    'https://cdn.example.com/': () => new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 1, 2, 3]), { headers: { 'content-type': 'image/png' } }),
   });
   const input = { prompt: 'Close-up, wet hair, iPhone 18 Pro Max shot', aspect: '9:16', size: '2K', references: [{ url: 'https://studio.test/media/up/abc.png', role: 'face' }] };
   const first = await api('POST', '/api/jobs', { idemKey: 'k-1', model_id: 'google/gemini-3-1-flash-image', input });

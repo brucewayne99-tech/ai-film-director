@@ -3,16 +3,18 @@ import { bad, str } from '../lib/http.js';
 import { now, uid } from '../lib/ids.js';
 import { icreat, ProviderError } from '../lib/icreat.js';
 import { getModel } from '../catalog/models.js';
-import { buildPayload } from '../catalog/adapters.js';
+import { buildPayload, headersFor } from '../catalog/adapters.js';
 
 const ACTIVE = ['submitted', 'processing'];
+export const PENDING = [...ACTIVE, 'storing'];
 
 // Creates a generation job. The payload is validated before anything is sent, the job row is
 // written before submission, and an idempotency key prevents duplicate billable submissions.
-export async function createJob(env, db, { idemKey, projectId = null, shotId = null, modelId, input, origin }) {
+export async function createJob(env, db, { idemKey, projectId = null, shotId = null, clipId = null, mode = 'manual', modelId, input, origin }) {
   const model = getModel(modelId);
   if (!model) throw bad('Unknown model');
   const kind = model.tasks.some((t) => t.includes('video')) ? 'video' : 'image';
+  if (model.idSource === 'unknown') throw bad('This model has no published model ID');
   const payload = buildPayload(model, input);
   const key = str(idemKey, 80) || uid('auto_');
   const existing = await first(db, 'SELECT * FROM jobs WHERE idem_key = ?', key);
@@ -22,11 +24,11 @@ export async function createJob(env, db, { idemKey, projectId = null, shotId = n
   const t = now();
   await run(db, `INSERT INTO jobs (id, idem_key, project_id, shot_id, model_id, task_type, request, status, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)`, id, key, projectId, shotId, modelId, kind,
-    JSON.stringify({ input, payload, origin }), t, t);
+    JSON.stringify({ input, payload, origin, mode, clipId }), t, t);
 
   let status = 'submitted', taskId = null, error = null;
   try {
-    const res = await icreat(env).submit(modelId, payload);
+    const res = await icreat(env).submit(modelId, payload, headersFor(model));
     taskId = res?.task_id || res?.data?.task_id || null;
     if (!taskId) { status = 'unknown'; error = `No task_id in response: ${JSON.stringify(res).slice(0, 300)}`; }
   } catch (e) {
@@ -43,7 +45,9 @@ const outputs = (result) => (Array.isArray(result) ? result : result ? [result] 
   .filter((u) => typeof u === 'string' && u.startsWith('https://'));
 
 export async function refreshJob(env, db, ctx, job) {
-  if (!job.provider_task_id || !ACTIVE.includes(job.status)) return job;
+  if (!job.provider_task_id) return job;
+  const stale = job.status === 'storing' && Date.now() - new Date(job.updated_at).getTime() > 10 * 60_000;
+  if (!ACTIVE.includes(job.status) && !stale) return job;
   let data;
   try {
     data = await icreat(env).result(job.provider_task_id);
@@ -52,26 +56,8 @@ export async function refreshJob(env, db, ctx, job) {
     return { ...job, error: e.message };
   }
   const providerStatus = String(data?.status || '').toUpperCase();
-  if (providerStatus === 'SUCCEEDED') {
-    const urls = outputs(data.result);
-    const req = parse(job.request, {});
-    const assetIds = [];
-    for (const url of urls) {
-      const assetId = uid('ast_');
-      assetIds.push(assetId);
-      await run(db, `INSERT INTO assets (id, project_id, shot_id, kind, url, model_id, job_id, prompt, meta, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, assetId, job.project_id, job.shot_id, job.task_type, url, job.model_id, job.id,
-        String(req.input?.prompt || '').slice(0, 12000), JSON.stringify({ providerUrl: url }), now());
-      if (env.MEDIA && ctx) ctx.waitUntil(copyToR2(env, db, assetId, url, req.origin, job.task_type));
-    }
-    if (job.shot_id && assetIds.length) {
-      const col = job.task_type === 'video' ? 'video_asset' : 'keyframe_asset';
-      await run(db, `UPDATE shots SET ${col} = COALESCE(${col}, ?), status = ?, updated_at = ? WHERE id = ?`,
-        assetIds[0], job.task_type === 'video' ? 'video_ready' : 'keyframe_ready', now(), job.shot_id);
-    }
-    await run(db, "UPDATE jobs SET status = 'completed', cost_usd = ?, result = ?, error = NULL, updated_at = ? WHERE id = ?",
-      Number.isFinite(Number(data.costUSD)) ? Number(data.costUSD) : null, JSON.stringify({ urls, assetIds }), now(), job.id);
-  } else if (providerStatus === 'FAILED' || providerStatus === 'CANCELLED' || providerStatus === 'CANCELED') {
+  if (providerStatus === 'SUCCEEDED') return storeJob(env, db, job, data);
+  if (['FAILED', 'CANCELLED', 'CANCELED'].includes(providerStatus)) {
     const reason = data?.error || data?.message || data?.fail_reason || JSON.stringify(data).slice(0, 400);
     await run(db, 'UPDATE jobs SET status = ?, error = ?, updated_at = ? WHERE id = ?',
       providerStatus === 'FAILED' ? 'failed' : 'cancelled', String(typeof reason === 'string' ? reason : JSON.stringify(reason)).slice(0, 1000), now(), job.id);
@@ -82,24 +68,81 @@ export async function refreshJob(env, db, ctx, job) {
   return first(db, 'SELECT * FROM jobs WHERE id = ?', job.id);
 }
 
-// Provider URLs can expire, so finished media is copied into R2 and served from this studio.
-async function copyToR2(env, db, assetId, url, origin, kind) {
-  try {
-    const res = await fetch(url);
-    if (!res.ok || !res.body) return;
-    const type = res.headers.get('content-type') || (kind === 'video' ? 'video/mp4' : 'image/png');
-    const ext = type.includes('mp4') ? 'mp4' : type.includes('webm') ? 'webm' : type.includes('jpeg') ? 'jpg' : type.includes('webp') ? 'webp' : 'png';
-    const key = `gen/${assetId}.${ext}`;
-    await env.MEDIA.put(key, res.body, { httpMetadata: { contentType: type } });
-    if (origin) await run(db, 'UPDATE assets SET url = ?, media_key = ? WHERE id = ?', `${origin}/media/${key}`, key, assetId);
-  } catch (e) {
-    console.log('R2 copy failed', assetId, e.message);
+// Checks the first bytes so a provider error page is never stored as media.
+function sniff(bytes, kind) {
+  const b = new Uint8Array(bytes.slice(0, 16));
+  const ascii = String.fromCharCode(...b);
+  if (b[0] === 0x89 && ascii.slice(1, 4) === 'PNG') return { type: 'image/png', ext: 'png' };
+  if (b[0] === 0xff && b[1] === 0xd8) return { type: 'image/jpeg', ext: 'jpg' };
+  if (ascii.startsWith('RIFF') && ascii.slice(8, 12) === 'WEBP') return { type: 'image/webp', ext: 'webp' };
+  if (ascii.slice(4, 8) === 'ftyp') return { type: kind === 'audio' ? 'audio/mp4' : 'video/mp4', ext: 'mp4' };
+  if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return { type: 'video/webm', ext: 'webm' };
+  if (ascii.startsWith('ID3') || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0)) return { type: 'audio/mpeg', ext: 'mp3' };
+  return null;
+}
+
+// A job only becomes "completed" after every output file is downloaded, checked and saved in R2.
+export async function storeJob(env, db, job, data) {
+  const claim = await run(db, `UPDATE jobs SET status = 'storing', updated_at = ? WHERE id = ? AND (status IN ('submitted','processing','store_failed')
+    OR (status = 'storing' AND updated_at < ?))`, now(), job.id, new Date(Date.now() - 10 * 60_000).toISOString());
+  if (!claim?.meta?.changes) return first(db, 'SELECT * FROM jobs WHERE id = ?', job.id);
+  const urls = outputs(data.result);
+  const cost = Number.isFinite(Number(data.costUSD)) ? Number(data.costUSD) : null;
+  const fail = async (msg) => {
+    await run(db, "UPDATE jobs SET status = 'store_failed', cost_usd = COALESCE(?, cost_usd), result = ?, error = ?, updated_at = ? WHERE id = ?",
+      cost, JSON.stringify({ urls }), msg, now(), job.id);
+    return first(db, 'SELECT * FROM jobs WHERE id = ?', job.id);
+  };
+  if (!env.MEDIA) return fail('Generated, but media storage (R2) is not connected, so the file was not saved. Connect R2, then tap "Retry download".');
+  if (!urls.length) return fail('iCreat reported success but returned no file URL.');
+  const req = parse(job.request, {});
+  const stored = [];
+  for (const url of urls) {
+    let res;
+    try { res = await fetch(url); } catch (e) { return fail(`Download failed: ${e.message}. Tap "Retry download".`); }
+    if (res.status === 403 || res.status === 404 || res.status === 410) return fail(`The iCreat file link is no longer available (HTTP ${res.status}). Retrying asks iCreat for a fresh link.`);
+    if (!res.ok) return fail(`Download failed with HTTP ${res.status}. Tap "Retry download".`);
+    const bytes = await res.arrayBuffer();
+    const kind = sniff(bytes, job.task_type);
+    if (!kind || !bytes.byteLength) return fail('The downloaded file is not a valid image or video.');
+    const assetId = uid('ast_');
+    const key = `gen/${assetId}.${kind.ext}`;
+    await env.MEDIA.put(key, bytes, { httpMetadata: { contentType: kind.type } });
+    const head = env.MEDIA.head ? await env.MEDIA.head(key) : { size: bytes.byteLength };
+    if (!head || head.size !== bytes.byteLength) return fail('The file could not be verified in storage. Tap "Retry download".');
+    stored.push({ assetId, key, url: req.origin ? `${req.origin}/media/${key}` : `/media/${key}`, providerUrl: url, bytes: bytes.byteLength, type: kind.type });
   }
+  for (const s of stored) {
+    await run(db, `INSERT INTO assets (id, project_id, shot_id, kind, url, media_key, model_id, job_id, prompt, meta, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, s.assetId, job.project_id, job.shot_id, job.task_type, s.url, s.key, job.model_id, job.id,
+    String(req.input?.prompt || '').slice(0, 12000), JSON.stringify({ providerUrl: s.providerUrl, bytes: s.bytes, type: s.type, settings: req.input, mode: req.mode, clipId: req.clipId || null, costUSD: cost }), now());
+  }
+  const ids = stored.map((s) => s.assetId);
+  if (job.shot_id) {
+    const col = job.task_type === 'video' ? 'video_asset' : 'keyframe_asset';
+    await run(db, `UPDATE shots SET ${col} = COALESCE(${col}, ?), status = ?, updated_at = ? WHERE id = ?`,
+      ids[0], job.task_type === 'video' ? 'video_ready' : 'keyframe_ready', now(), job.shot_id);
+  }
+  if (req.clipId) {
+    for (const id of ids) await run(db, 'INSERT INTO clip_takes (id, clip_id, job_id, asset_id, created_at) VALUES (?, ?, ?, ?, ?)', uid('tk_'), req.clipId, job.id, id, now());
+    await run(db, 'UPDATE clips SET current_asset = ?, approved = 0, updated_at = ? WHERE id = ?', ids[0], now(), req.clipId);
+  }
+  await run(db, "UPDATE jobs SET status = 'completed', cost_usd = ?, result = ?, error = NULL, updated_at = ? WHERE id = ?",
+    cost, JSON.stringify({ urls, assetIds: ids }), now(), job.id);
+  return first(db, 'SELECT * FROM jobs WHERE id = ?', job.id);
+}
+
+// Retry after a failed download: ask iCreat again (it may return a fresh URL), then store.
+export async function retryStore(env, db, job) {
+  if (!['store_failed', 'storing'].includes(job.status)) throw bad('Only jobs whose download failed can be retried');
+  const data = await icreat(env).result(job.provider_task_id);
+  if (String(data?.status || '').toUpperCase() !== 'SUCCEEDED') throw bad(`iCreat now reports status ${data?.status || 'unknown'} for this task`);
+  return storeJob(env, db, job, data);
 }
 
 export async function pollActiveJobs(env, db, ctx) {
   const since = new Date(Date.now() - 48 * 3600e3).toISOString();
-  const jobs = await all(db, "SELECT * FROM jobs WHERE status IN ('submitted','processing') AND created_at > ? ORDER BY updated_at LIMIT 25", since);
+  const jobs = await all(db, "SELECT * FROM jobs WHERE status IN ('submitted','processing','storing') AND created_at > ? ORDER BY updated_at LIMIT 25", since);
   for (const job of jobs) await refreshJob(env, db, ctx, job);
   return jobs.length;
 }

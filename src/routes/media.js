@@ -33,6 +33,7 @@ export async function serve(request, env, key) {
   headers.set('accept-ranges', 'bytes');
   headers.set('cache-control', 'public, max-age=31536000, immutable');
   headers.set('access-control-allow-origin', '*');
+  if (new URL(request.url).searchParams.has('download')) headers.set('content-disposition', `attachment; filename="${key.split('/').pop()}"`);
   if (!('body' in object)) return new Response(null, { status: 304, headers });
   if (object.range && request.headers.has('range')) {
     const { offset = 0, length = object.size - offset } = object.range;
