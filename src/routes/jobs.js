@@ -112,12 +112,14 @@ export async function storeJob(env, db, job, data) {
   for (let index = 0; index < resources.length; index++) {
     const resource = resources[index];
     const candidates = [...new Set([resource.download_url, resource.url].filter((u) => typeof u === 'string' && u.startsWith('https://')))];
-    let res = null, usedUrl = null, lastStatus = null, lastError = null;
+    let res = null, usedUrl = null, lastStatus = null, lastError = null, lastBody = '', lastHost = '';
     for (const candidate of candidates) {
       try {
         const attempt = await fetch(candidate, { redirect: 'follow' });
         if (attempt.ok) { res = attempt; usedUrl = candidate; break; }
         lastStatus = attempt.status;
+        lastHost = (() => { try { return new URL(attempt.url || candidate).host; } catch { return 'unknown'; } })();
+        lastBody = (await attempt.clone().text().catch(() => '')).slice(0, 500);
       } catch (e) { lastError = e; }
     }
     // If the original signed CDN link has expired, ask iCreat for a fresh result URL once.
@@ -134,12 +136,18 @@ export async function storeJob(env, db, job, data) {
           const attempt = await fetch(candidate, { redirect: 'follow' });
           if (attempt.ok) { res = attempt; usedUrl = candidate; break; }
           lastStatus = attempt.status;
+          lastHost = (() => { try { return new URL(attempt.url || candidate).host; } catch { return 'unknown'; } })();
+          lastBody = (await attempt.clone().text().catch(() => '')).slice(0, 500);
         } catch (e) { lastError = e; }
       }
     }
     if (!res) {
       if (lastError && !lastStatus) return fail(`Download failed: ${lastError.message}. Tap Retry download.`);
-      if ([403, 404, 410].includes(lastStatus)) return fail(`iCreat returned an expired or inaccessible file link (HTTP ${lastStatus}) even after refreshing the result. No new generation was submitted.`);
+      if ([403, 404, 410].includes(lastStatus)) {
+        const detail = lastBody.replace(/[\\r\\n]+/g, ' ').slice(0, 300);
+        console.warn('iCreat media download rejected', { taskId: job.provider_task_id, status: lastStatus, host: lastHost, detail });
+        return fail(`iCreat media download was rejected (HTTP ${lastStatus}, host ${lastHost || 'unknown'}). Provider response: ${detail || 'no response body'}. No new generation was submitted.`);
+      }
       return fail(`Download failed with HTTP ${lastStatus || 'unknown'}. Tap Retry download.`);
     }
     const bytes = await res.arrayBuffer();
