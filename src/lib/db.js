@@ -80,6 +80,30 @@ export const MIGRATIONS = [
       ]);
     },
   },
+  {
+    version: 3, name: 'continuity, scenes, frames, model checks, presets, history, spend estimates',
+    up: async (db) => {
+      await addColumns(db, 'jobs', { estimate_usd: 'REAL', purpose: 'TEXT' });
+      await addColumns(db, 'clips', { continuity: "TEXT DEFAULT 'continuous'", scene_id: 'TEXT', characters: 'TEXT', refs: 'TEXT',
+        first_frame: 'TEXT', last_frame: 'TEXT', title: 'TEXT', notes: 'TEXT', locked: 'INTEGER DEFAULT 0', seconds: 'INTEGER' });
+      await addColumns(db, 'assets', { favorite: 'INTEGER DEFAULT 0', tags: 'TEXT', deleted_at: 'TEXT', source: 'TEXT', episode_id: 'TEXT' });
+      await addColumns(db, 'characters', { style: 'TEXT', cover_asset: 'TEXT' });
+      await db.batch([
+        db.prepare(`CREATE TABLE IF NOT EXISTS scenes (id TEXT PRIMARY KEY, project_id TEXT, episode_id TEXT, position INTEGER, title TEXT,
+          location TEXT, time_of_day TEXT, summary TEXT, data TEXT, created_at TEXT, updated_at TEXT)`),
+        db.prepare('CREATE INDEX IF NOT EXISTS scenes_episode ON scenes (episode_id, position)'),
+        db.prepare(`CREATE TABLE IF NOT EXISTS asset_frames (asset_id TEXT, which TEXT, url TEXT, media_key TEXT, created_at TEXT,
+          PRIMARY KEY (asset_id, which))`),
+        db.prepare(`CREATE TABLE IF NOT EXISTS model_checks (model_id TEXT PRIMARY KEY, successes INTEGER DEFAULT 0, failures INTEGER DEFAULT 0,
+          last_success_at TEXT, last_failure_at TEXT, last_error TEXT, last_job_id TEXT)`),
+        db.prepare('CREATE TABLE IF NOT EXISTS prompt_presets (id TEXT PRIMARY KEY, kind TEXT, name TEXT, text TEXT, created_at TEXT)'),
+        db.prepare(`CREATE TABLE IF NOT EXISTS director_usage (id TEXT PRIMARY KEY, project_id TEXT, director_model TEXT, purpose TEXT,
+          prompt_tokens INTEGER, completion_tokens INTEGER, cost_usd REAL, created_at TEXT)`),
+        db.prepare('CREATE INDEX IF NOT EXISTS jobs_created ON jobs (created_at)'),
+        db.prepare('CREATE INDEX IF NOT EXISTS assets_created ON assets (created_at)'),
+      ]);
+    },
+  },
 ];
 
 let ready = null;

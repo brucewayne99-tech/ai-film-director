@@ -62,7 +62,7 @@ test('Approving a generate proposal submits once, with identity references first
   const ok = await api('POST', `/api/projects/${id}/proposals/${prop.id}`, { decision: 'approve' });
   assert.equal(ok.data.result.status, 'applied', JSON.stringify(ok.data));
   const submit = calls.find((c) => c.url.includes('task/submit'));
-  assert.deepEqual(submit.body.image, ['https://studio.test/media/up/face.png', 'https://studio.test/media/up/outfit.png']);
+  assert.deepEqual(submit.body.image.map((u) => u.split('?')[0]), ['https://studio.test/media/up/face.png', 'https://studio.test/media/up/outfit.png']);
   assert.equal(submit.body.aspect_ratio, '9:16');
   const twice = await api('POST', `/api/projects/${id}/proposals/${prop.id}`, { decision: 'approve' });
   assert.equal(twice.data.result.status, 'applied');

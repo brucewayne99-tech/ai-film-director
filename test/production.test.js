@@ -59,7 +59,8 @@ test('A job is completed only after the file is stored and verified in R2', asyn
   assert.equal(done.data.job.cost_usd, 0.42);
   const [key] = [...env.MEDIA.store.keys()];
   assert.match(key, /^gen\/ast_[a-z0-9]+\.mp4$/);
-  const dl = await worker.fetch(new Request(`https://studio.test/media/${key}?download=1`), env, ctx());
+  const token = await (await import('./helpers.js')).signIn(env);
+  const dl = await worker.fetch(new Request(`https://studio.test/media/${key}?download=1`, { headers: { authorization: `Bearer ${token}` } }), env, ctx());
   assert.match(dl.headers.get('content-disposition'), /attachment/);
   assert.equal(dl.headers.get('content-type'), 'video/mp4');
 });

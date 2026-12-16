@@ -10,8 +10,10 @@ import { createJob, refreshJob, pollActiveJobs, retryStore, diagnoseJob, jobAtte
 import * as E from './routes/episodes.js';
 import * as M from './routes/money.js';
 import * as S from './routes/studio.js';
+import * as H from './routes/history.js';
 import * as CFG from './director/config.js';
 import { upload, serve } from './routes/media.js';
+import { sessionCookie, clearCookie } from './lib/media-auth.js';
 import { DEFAULT_DIRECTOR } from './director/registry.js';
 
 const routes = [];
@@ -28,13 +30,30 @@ route('GET', '/api/health', async ({ env }) => ({
   ok: true, service: 'AI Film Director Studio', version: 'studio-v2.2', schema: schemaVersion(),
   secrets: Boolean(env.ICREAT_API_KEY && env.APP_PASSWORD), database: Boolean(env.DB), media: Boolean(env.MEDIA),
 }), { open: true });
-route('POST', '/api/login', async ({ env, request, body }) => ({ token: await login(request, env, env.DB, body.password) }), { open: true });
+route('POST', '/api/login', async ({ env, request, body }) => {
+  const token = await login(request, env, env.DB, body.password);
+  return json({ token }, 200, { 'set-cookie': sessionCookie(token, request) });
+}, { open: true });
+// Sets the media cookie for a session that signed in before private media existed.
+route('POST', '/api/session', async ({ request }) => {
+  const token = (request.headers.get('authorization') || '').slice(7);
+  return json({ ok: true }, 200, { 'set-cookie': sessionCookie(token, request) });
+});
+route('POST', '/api/logout', async () => json({ ok: true }, 200, { 'set-cookie': clearCookie() }), { open: true });
 
-route('GET', '/api/catalog', async () => ({
-  synced: SYNCED,
-  source: 'iCreat documentation (icreat.ai/hub/docs). iCreat does not document an account model-list endpoint.',
-  models: allModels().map((m) => ({ ...m, controls: controlsFor(m) })),
-}));
+route('GET', '/api/catalog', async ({ env }) => {
+  const checks = env.DB ? Object.fromEntries((await H.modelChecks(env.DB)).map((c) => [c.model_id, c])) : {};
+  return {
+    synced: SYNCED,
+    source: 'iCreat documentation (icreat.ai/hub/docs). iCreat does not document an account model-list endpoint.',
+    models: allModels().map((m) => {
+      const check = checks[m.id] || null;
+      // Verification comes only from real results in this Studio: a stored output proves the model works.
+      const verification = m.status === 'listed' || !m.family ? 'unavailable' : check?.successes ? 'verified' : m.status === 'ready' ? 'documented' : 'experimental';
+      return { ...m, controls: controlsFor(m), check, verification, liveVerified: Boolean(check?.successes) };
+    }),
+  };
+});
 
 route('GET', '/api/directors', async ({ env }) => ({ directors: await D.listDirectors(env.DB), default: DEFAULT_DIRECTOR }));
 route('POST', '/api/directors', async ({ env, body }) => ({ director: await D.saveDirector(needDb(env), body) }));
@@ -80,16 +99,24 @@ route('GET', '/api/assets', async ({ env, url }) => {
   const where = [], args = [];
   if (q.get('kind')) { where.push('a.kind = ?'); args.push(q.get('kind')); }
   if (q.get('project')) { where.push('a.project_id = ?'); args.push(q.get('project')); }
+  where.push(q.get('hidden') === '1' ? 'a.deleted_at IS NOT NULL' : 'a.deleted_at IS NULL');
+  if (q.get('favorite') === '1') where.push('a.favorite = 1');
   if (q.get('source') === 'generated') where.push('a.job_id IS NOT NULL');
   if (q.get('source') === 'uploaded') where.push('a.job_id IS NULL');
   if (q.get('q')) { where.push('(a.prompt LIKE ? OR a.model_id LIKE ? OR p.title LIKE ?)'); const t = `%${q.get('q').slice(0, 100)}%`; args.push(t, t, t); }
   const assets = q.get('source') === 'reference' ? [] : await all(needDb(env), `SELECT a.*, p.title AS project_title, j.cost_usd AS cost_usd FROM assets a
     LEFT JOIN projects p ON p.id = a.project_id LEFT JOIN jobs j ON j.id = a.job_id ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-    ORDER BY a.created_at DESC LIMIT 400`, ...args);
+    ORDER BY a.created_at DESC LIMIT ? OFFSET ?`, ...args, Math.min(200, Number(q.get('limit')) || 120), Math.max(0, Number(q.get('offset')) || 0));
   const refs = !q.get('source') || q.get('source') === 'reference' ? await all(env.DB, `SELECT r.id, r.url, r.role, r.created_at, c.name AS character FROM character_refs r
     JOIN characters c ON c.id = r.character_id ${q.get('q') ? 'WHERE c.name LIKE ?' : ''} ORDER BY r.created_at DESC LIMIT 200`, ...(q.get('q') ? [`%${q.get('q').slice(0, 100)}%`] : [])) : [];
   return { assets, references: q.get('kind') && q.get('kind') !== 'image' ? [] : refs };
 });
+route('GET', '/api/history', async ({ env, url }) => H.history(needDb(env), url.searchParams));
+route('GET', '/api/history/counts', async ({ env }) => H.historyCounts(needDb(env)));
+route('PATCH', '/api/assets/:id', async ({ env, p, body }) => ({ asset: await H.updateAssetFlags(needDb(env), p.id, body) }));
+route('POST', '/api/assets/:id/frames', async ({ env, p, body }) => H.saveFrame(needDb(env), p.id, body));
+route('GET', '/api/limits', async ({ env }) => H.limits(needDb(env)));
+route('PUT', '/api/limits', async ({ env, body }) => H.setLimits(needDb(env), body));
 route('GET', '/api/jobs', async ({ env, url }) => {
   const pid = url.searchParams.get('project');
   return { jobs: pid ? await all(needDb(env), 'SELECT * FROM jobs WHERE project_id = ? ORDER BY created_at DESC LIMIT 200', pid) : await all(needDb(env), 'SELECT * FROM jobs ORDER BY created_at DESC LIMIT 200') };
@@ -97,6 +124,7 @@ route('GET', '/api/jobs', async ({ env, url }) => {
 route('POST', '/api/jobs', async ({ env, body, origin }) => createJob(env, needDb(env), {
   idemKey: body.idemKey, projectId: str(body.project_id, 40) || null, shotId: str(body.shot_id, 40) || null,
   mode: body.mode === 'director' ? 'director' : 'manual', modelId: str(body.model_id, 200), input: body.input || {}, origin,
+  purpose: str(body.purpose, 40) || null, allowOverLimit: body.allowOverLimit === true,
 }), { bodyLimit: 60_000 });
 route('POST', '/api/jobs/:id/store', async ({ env, p }) => {
   const job = await first(needDb(env), 'SELECT * FROM jobs WHERE id = ?', p.id);
@@ -178,7 +206,8 @@ async function handle(request, env, ctx) {
     const m = url.pathname.match(r.re);
     const p = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
     const body = r.raw || ['GET', 'DELETE'].includes(request.method) ? {} : await readJson(request, r.bodyLimit);
-    return json(await r.handler({ env, ctx, request, url, p, body, origin: url.origin }));
+    const out = await r.handler({ env, ctx, request, url, p, body, origin: url.origin });
+    return out instanceof Response ? out : json(out);
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.message, ...e.extra }, e.status);
     const status = e.status >= 400 ? 502 : 500;

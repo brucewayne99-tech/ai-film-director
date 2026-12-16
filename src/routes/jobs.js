@@ -4,28 +4,67 @@ import { now, uid } from '../lib/ids.js';
 import { icreat, ProviderError } from '../lib/icreat.js';
 import { getModel } from '../catalog/models.js';
 import { buildPayload, headersFor } from '../catalog/adapters.js';
+import { signInput } from '../lib/media-auth.js';
+import { estimateUSD } from '../catalog/estimate.js';
 import { attempt, saveAttempt, storeVariants, diagnoseVariants, streamToR2, StoreError, sniff, cleanSnippet } from '../lib/provider-files.js';
 
 const ACTIVE = ['submitted', 'processing'];
 export const PENDING = [...ACTIVE, 'storing'];
 
+// Spending limit per calendar day (UTC), set in Settings. null = no limit.
+export async function dailyLimit(db) {
+  const row = await first(db, "SELECT value FROM prefs WHERE scope = 'global' AND key = 'daily_limit_usd'");
+  const n = Number(row?.value);
+  return row?.value != null && row.value !== '' && Number.isFinite(n) ? n : null;
+}
+// Today's committed spend: actual cost of finished jobs, plus the estimate of jobs still running.
+export async function spentToday(db) {
+  const since = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`;
+  const row = await first(db, `SELECT COALESCE(SUM(CASE WHEN cost_usd IS NOT NULL THEN cost_usd
+    WHEN status IN ('queued','submitted','processing','storing','unknown') THEN COALESCE(estimate_usd, 0) ELSE 0 END), 0) AS spent
+    FROM jobs WHERE created_at >= ?`, since);
+  return Number(row?.spent || 0);
+}
+
+export async function recordModelCheck(db, modelId, ok, error, jobId) {
+  await run(db, `INSERT INTO model_checks (model_id, successes, failures, last_success_at, last_failure_at, last_error, last_job_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(model_id) DO UPDATE SET
+    successes = successes + excluded.successes, failures = failures + excluded.failures,
+    last_success_at = COALESCE(excluded.last_success_at, last_success_at), last_failure_at = COALESCE(excluded.last_failure_at, last_failure_at),
+    last_error = CASE WHEN excluded.failures > 0 THEN excluded.last_error ELSE last_error END, last_job_id = excluded.last_job_id`,
+  modelId, ok ? 1 : 0, ok ? 0 : 1, ok ? now() : null, ok ? null : now(), ok ? null : String(error || '').slice(0, 500), jobId);
+}
+
 // Creates a generation job. The payload is validated before anything is sent, the job row is
 // written before submission, and an idempotency key prevents duplicate billable submissions.
-export async function createJob(env, db, { idemKey, projectId = null, shotId = null, clipId = null, mode = 'manual', modelId, input, origin }) {
+export async function createJob(env, db, { idemKey, projectId = null, shotId = null, clipId = null, episodeId = null, mode = 'manual', purpose = null, modelId, input, origin, allowOverLimit = false }) {
   const model = getModel(modelId);
   if (!model) throw bad('Unknown model');
   const kind = model.tasks.some((t) => t.includes('video')) ? 'video' : 'image';
   if (model.idSource === 'unknown') throw bad('This model has no published model ID');
-  const payload = buildPayload(model, input);
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw bad('Generation settings are missing');
+  // Validate with the stored (unsigned) links, then sign Studio media links so iCreat can fetch private files.
+  buildPayload(model, input);
+  const payload = buildPayload(model, await signInput(env, input));
   const key = str(idemKey, 80) || uid('auto_');
   const existing = await first(db, 'SELECT * FROM jobs WHERE idem_key = ?', key);
   if (existing) return { job: existing, duplicate: true };
 
+  const override = await first(db, 'SELECT * FROM pricing WHERE model_id = ?', modelId);
+  const estimate = estimateUSD(model, input, override);
+  const limit = await dailyLimit(db);
+  if (limit != null && !allowOverLimit) {
+    const spent = await spentToday(db);
+    if (spent + (estimate || 0) > limit) {
+      throw bad(`Daily spending limit reached: $${spent.toFixed(2)} of $${limit.toFixed(2)} used today${estimate != null ? `, and this request is about $${estimate.toFixed(2)}` : ''}. Raise the limit in Settings or wait until tomorrow (UTC).`, 402, { code: 'daily_limit', spent, limit, estimate });
+    }
+  }
+
   const id = uid('job_');
   const t = now();
-  await run(db, `INSERT INTO jobs (id, idem_key, project_id, shot_id, clip_id, model_id, task_type, request, status, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)`, id, key, projectId, shotId, clipId, modelId, kind,
-    JSON.stringify({ input, payload, origin, mode, clipId }), t, t);
+  await run(db, `INSERT INTO jobs (id, idem_key, project_id, shot_id, clip_id, episode_id, model_id, task_type, request, status, estimate_usd, purpose, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)`, id, key, projectId, shotId, clipId, episodeId, modelId, kind,
+    JSON.stringify({ input, payload, origin, mode, clipId }), estimate, purpose, t, t);
 
   let status = 'submitted', taskId = null, error = null;
   try {
@@ -38,6 +77,7 @@ export async function createJob(env, db, { idemKey, projectId = null, shotId = n
   }
   await run(db, 'UPDATE jobs SET provider_task_id = ?, status = ?, error = ?, attempts = 1, submitted_at = ?, updated_at = ? WHERE id = ?',
     taskId, status, error, now(), now(), id);
+  if (status === 'failed') await recordModelCheck(db, modelId, false, error, id);
   return { job: await first(db, 'SELECT * FROM jobs WHERE id = ?', id), duplicate: false };
 }
 
@@ -75,6 +115,7 @@ export async function refreshJob(env, db, ctx, job) {
     const reason = data?.error || data?.message || data?.fail_reason || JSON.stringify(data).slice(0, 400);
     await run(db, 'UPDATE jobs SET status = ?, error = ?, raw_result = ?, updated_at = ? WHERE id = ?',
       providerStatus === 'FAILED' ? 'failed' : 'cancelled', String(typeof reason === 'string' ? reason : JSON.stringify(reason)).slice(0, 1000), rawOf(data), now(), job.id);
+    if (providerStatus === 'FAILED') await recordModelCheck(db, job.model_id, false, typeof reason === 'string' ? reason : JSON.stringify(reason), job.id);
   } else {
     await run(db, "UPDATE jobs SET status = 'processing', result = ?, updated_at = ? WHERE id = ?",
       JSON.stringify({ providerStatus: providerStatus || 'UNKNOWN' }), now(), job.id);
@@ -152,8 +193,8 @@ export async function storeJob(env, db, job, data, { purpose = 'store' } = {}) {
   for (const o of rows) {
     if (await first(db, 'SELECT id FROM assets WHERE id = ?', o.asset_id)) { ids.push(o.asset_id); continue; }
     const kind = o.content_type?.startsWith('video/') ? 'video' : o.content_type?.startsWith('audio/') ? 'audio' : 'image';
-    await run(db, `INSERT INTO assets (id, project_id, shot_id, kind, url, media_key, model_id, job_id, prompt, meta, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, o.asset_id, job.project_id, job.shot_id, kind === 'audio' ? job.task_type : kind,
+    await run(db, `INSERT INTO assets (id, project_id, shot_id, episode_id, source, kind, url, media_key, model_id, job_id, prompt, meta, created_at)
+      VALUES (?, ?, ?, ?, 'generated', ?, ?, ?, ?, ?, ?, ?, ?)`, o.asset_id, job.project_id, job.shot_id, job.episode_id || null, kind === 'audio' ? job.task_type : kind,
     req.origin ? `${req.origin}/media/${o.media_key}` : `/media/${o.media_key}`, o.media_key, job.model_id, job.id,
     String(req.input?.prompt || '').slice(0, 12000), JSON.stringify({ providerUrlKind: o.provider_url_kind, bytes: o.bytes, type: o.content_type, settings: req.input, mode: req.mode, clipId: req.clipId || null, costUSD: cost, outputIndex: o.output_index }), now());
     ids.push(o.asset_id);
@@ -173,6 +214,7 @@ export async function storeJob(env, db, job, data, { purpose = 'store' } = {}) {
   }
   await run(db, "UPDATE jobs SET status = 'completed', cost_usd = ?, result = ?, error = NULL, store_attempts = ?, next_retry_at = NULL, updated_at = ? WHERE id = ?",
     cost, JSON.stringify({ urls, assetIds: ids }), attempts, now(), job.id);
+  await recordModelCheck(db, job.model_id, true, null, job.id);
   return first(db, 'SELECT * FROM jobs WHERE id = ?', job.id);
 }
 

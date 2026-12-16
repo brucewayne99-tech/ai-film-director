@@ -67,7 +67,8 @@ test('image job: payload compiled per model, prompt unchanged, idempotent, resul
   assert.equal(first.data.job.status, 'submitted');
   const submit = calls.find((c) => c.url.includes('task/submit'));
   assert.equal(submit.url, `${API}task/submit/google/gemini-3-1-flash-image`);
-  assert.deepEqual(submit.body, { prompt: input.prompt, image: ['https://studio.test/media/up/abc.png'], aspect_ratio: '9:16', image_size: '2K' });
+  assert.match(submit.body.image[0], /^https:\/\/studio\.test\/media\/up\/abc\.png\?exp=\d+&sig=[\w-]+$/, 'Studio files are sent to iCreat as short-lived signed links');
+  assert.deepEqual({ ...submit.body, image: submit.body.image.map((u) => u.split('?')[0]) }, { prompt: input.prompt, image: ['https://studio.test/media/up/abc.png'], aspect_ratio: '9:16', image_size: '2K' });
   assert.equal(submit.headers.authorization, 'Bearer sk-test-key');
 
   const again = await api('POST', '/api/jobs', { idemKey: 'k-1', model_id: 'google/gemini-3-1-flash-image', input });
@@ -116,14 +117,28 @@ test('provider errors are shown as returned', async (t) => {
   assert.doesNotMatch(res.data.job.error, /sk-test-key/);
 });
 
-test('media upload stores to R2 and is served publicly with range support', async () => {
+test('media upload stores to R2 and is served only to the owner or a signed link', async () => {
   const env = makeEnv();
-  const token = await signIn(env);
+  const login = await worker.fetch(new Request('https://s.test/api/login', { method: 'POST', body: JSON.stringify({ password: env.APP_PASSWORD }) }), env, ctx());
+  const cookie = login.headers.get('set-cookie');
+  assert.match(cookie, /^afd_session=.+HttpOnly; SameSite=Lax/);
+  assert.match(cookie, /Secure/);
+  const { token } = await login.json();
   const up = await worker.fetch(new Request('https://s.test/api/media', { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'image/png' }, body: new Uint8Array([9, 8, 7]) }), env, ctx());
   const { key, url } = await up.json();
   assert.match(url, /^https:\/\/s\.test\/media\/up\//);
-  const got = await worker.fetch(new Request(`https://s.test/media/${key}`), env, ctx());
+  const anon = await worker.fetch(new Request(`https://s.test/media/${key}`), env, ctx());
+  assert.equal(anon.status, 401, 'files are private');
+  const got = await worker.fetch(new Request(`https://s.test/media/${key}`, { headers: { cookie: cookie.split(';')[0] } }), env, ctx());
   assert.equal(got.status, 200);
+  assert.match(got.headers.get('cache-control'), /^private/);
+  const { signMediaUrl } = await import('../src/lib/media-auth.js');
+  const signed = await signMediaUrl(env, url, 60);
+  assert.equal((await worker.fetch(new Request(signed), env, ctx())).status, 200, 'a signed link works without a session');
+  const tampered = signed.replace(/sig=./, 'sig=x');
+  assert.equal((await worker.fetch(new Request(tampered), env, ctx())).status, 401);
+  const expired = await signMediaUrl(env, url, -10);
+  assert.equal((await worker.fetch(new Request(expired), env, ctx())).status, 401, 'expired links are refused');
   assert.equal(got.headers.get('content-type'), 'image/png');
   const bad = await worker.fetch(new Request('https://s.test/api/media', { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'text/html' }, body: 'x' }), env, ctx());
   assert.equal(bad.status, 415);
