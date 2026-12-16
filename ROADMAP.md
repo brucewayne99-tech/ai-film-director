@@ -1,0 +1,45 @@
+# Studio V2 roadmap (living document)
+
+Last updated 2026-12-16. Branch `studio-v2` only; `main` is never touched.
+Legend: ✅ done and tested here · 🧪 done, tested only with the simulator or locally · ⏳ waiting for the owner · ⬜ not started.
+
+## Phase 0: stabilize downloads (403 "store_failed")
+- ✅ Every download attempt is recorded (variant, host, status, content type, link expiry, cleaned body, time).
+- ✅ Free "Diagnose" tries plain, browser, referer, manual-redirect and (iCreat hosts only) API-key variants. Never submits a generation.
+- ✅ Files stream to R2 when the size is known; per-output ledger so retries never duplicate; orphan cleanup in the cron.
+- ✅ Automatic retry with backoff (5 min → 12 h) for files that were not saved.
+- ⏳ Root cause of the real 403: needs one "Diagnose" result from a real failed job (owner taps Diagnose and shares it).
+
+## Phase 1–2: media, privacy, registry
+- ✅ Private media: session cookie or signed link (48 h, for iCreat to read references). No public R2 URLs.
+- ✅ History API with filters, favorites, hide/restore; model verification states (verified / documented / experimental / unavailable).
+- ✅ Daily spending limit, checked before any paid request.
+- ⏳ Phase 1 gate: one cheap image and one short video with real iCreat credits, to move models from "documented" to "verified". Needs owner approval.
+
+## Phase 3: frontend
+- 🧪 Navigation: Dashboard, Projects, AI Director, Movie Maker, Picture Maker, Character Maker, History, Settings.
+- 🧪 Project workspace: Plan & Director, Episodes, Cast, Shots, Timeline, Audio, Assets.
+- 🧪 Searchable model picker, preset chips, sticky Generate, in-app dialogs, History grid and viewer.
+- ✅ No page overflow at 360, 412 and 1280 px on all 19 screens (headless Chrome check).
+
+## Phase 4: episodes
+- ✅ Continuity per clip (continuous / new scene / new location / time jump), scenes, characters, references, first/last frame.
+- 🧪 Drag-and-drop clip strip (touch and mouse), clip editor, "What will be sent?" preview.
+- 🧪 Automatic last-frame capture for continuity.
+- ✅ Real MP4 joining in the browser (mediabunny, MPL-2.0): remux without re-encoding, re-encode with WebCodecs when clips differ; both outputs decode in ffmpeg.
+- ⬜ Optional server-side rendering with Cloudflare Containers (paid plan; needs owner approval). Not needed for the current clip lengths.
+
+## Phase 5: AI Director
+- ✅ Stages: idea, screenplay, episodes & clips, characters, prompts, generate, review. Each stage may only propose its own actions.
+- ✅ Episode planning, clip updates, clip generation (always approval-gated), review verdicts, token usage per Director.
+- ⏳ Live test of each Director model with real iCreat calls (a few tokens each; the owner can press Test in Settings).
+
+## Phase 6–7: models, security, tests
+- ✅ Model library in Settings: search, verification filter, 12 per page (was one 66,000 px page).
+- ✅ Security headers (CSP, no framing, nosniff), login rate limit, keys server-side only, redacted diagnostics.
+- ✅ `npm test`: 76 tests (mocked iCreat, in-memory D1/R2).
+- ✅ `scripts/smoke-local.mjs` against `wrangler dev --local` (real workerd, local D1 and R2): 30/30.
+- ⏳ Real-device check on the owner's Android phone after deploy.
+
+## Not verified against real iCreat (needs credits or the owner)
+Generation for every model, the 403 root cause, Director capability tests, the price estimates versus real charges.

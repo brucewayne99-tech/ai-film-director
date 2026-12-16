@@ -13,15 +13,18 @@ A private, mobile-first film production studio on Cloudflare Workers. You descri
 | **Director Instructions** | Layered, editable sections: shared → per Director → per project → project + Director, plus Spicy Mode text per layer. Default vs custom badges, reset, preview, JSON import/export. Stored in D1; app updates never overwrite them. Locked: adult characters, prompt-injection protection, approval flow, catalog-only model IDs. |
 | **Manual / AI Director mode** | Per studio (image, video) and per project. Manual calls only the generation model; the server refuses Director prompt help in Manual mode. AI Director mode adds "Write prompt with Director", editable before generating. |
 | **Jobs and storage** | Idempotent submit, task ID saved first, ambiguous failures never resent. A job is *completed* only after every file is downloaded, verified (file signature + size) and stored in R2; otherwise *store_failed* with "Retry download", which asks iCreat for a fresh link. Cron polling every 5 minutes. |
-| **Episodes** | Clip slots with prompt, model and settings each; generate, regenerate with the same settings, keep every take, switch takes, approve, reorder, stitch approved clips into a WebM episode saved in R2. |
-| **Studio** | Storyboard, Character Lab, Timeline with export, Asset Library with search/filters/"use as", Audio uploads and voice-over recording. |
+| **Episodes** | Scenes and clips with continuity (continuous, new scene, new location, time jump), characters, references, first/last frame. Drag-and-drop clip strip, every take kept, approve-and-lock, "What will be sent?" preview. Last frames are captured automatically so the next continuous clip starts from them. Clips are joined into a real MP4 in the browser (no re-encoding when the clips share a format). |
+| **History** | Every generation with preview, video playback, download, reuse prompt, favorites, hide/restore, filters, free retry and diagnosis for files that were not saved. |
+| **Makers** | Movie Maker, Picture Maker and Character Maker: searchable model picker with verification and price, preset chips, daily spending limit. |
+| **Studio** | Project workspace (Plan & Director, Episodes, Cast, Shots, Timeline, Audio, Assets). |
 
 ## Verification status
 
 | Level | Scope |
 | --- | --- |
-| Automated tests | `npm test` → 50 passing (auth, projects, Director flows incl. Anthropic format, config layering, modes, storage verification, retry, concurrency, episodes and takes, pricing overrides, all adapter families). |
-| Browser end-to-end | Phone viewport, simulated iCreat (`npm run dev`): manual image, Director prompt help, episode with 2 clips, regenerate one, approve, stitch, instructions edit, asset search. |
+| Automated tests | `npm test` → 76 passing (mocked iCreat, in-memory D1/R2): auth, private media, downloads and diagnosis, retries, History, limits, episodes and continuity, Director stages, MP4 joining. |
+| Local Cloudflare runtime | `wrangler dev --local` (real workerd, local D1 and R2) + `node scripts/smoke-local.mjs` → 30/30. |
+| Browser | Headless Chrome at 360, 412 and 1280 px, simulated iCreat: no horizontal overflow on 19 screens; drag-and-drop, frame capture, MP4 joining (remux and re-encode) under the production CSP. |
 | Verified with real iCreat requests | **None yet.** No credits were spent. |
 
 ## Cloudflare setup (from your phone)
@@ -40,8 +43,17 @@ Settings → AI Directors → **+ Add model** → paste the exact model ID from 
 
 `main` is untouched. To roll back the preview, redeploy the previous `studio-v2` commit from Cloudflare (Deployments → previous version → Rollback). Data in D1/R2 is additive and is not deleted by a rollback.
 
+## Using it (short guide)
+
+1. **Projects** → create a project. **AI Director** → pick a stage (start with "1 Idea"), describe the film, apply the proposals you like.
+2. Stage "3 Episodes & clips" plans an episode. Or **Episodes** → New episode.
+3. In the episode, tap a clip: set continuity, characters, prompt and model, press **What will be sent?**, then **Generate** (asks before spending).
+4. Approve the takes you like, then **Join into one MP4**. The file is saved in your storage and can be downloaded.
+5. **History** shows everything you generated. If a file was not saved, open it and use **Retry download** or **Diagnose** (both free).
+6. **Settings → Limits** sets a daily spending limit.
+
 ## Development
 
-`npm test` runs everything with a mocked iCreat and an in-memory D1 (`node:sqlite`). `npm run dev` serves the full app locally with simulated generations (password `local`).
+`npm test` runs everything with a mocked iCreat and an in-memory D1 (`node:sqlite`). `npm run dev` serves the full app locally with simulated generations (password `local`). See `ROADMAP.md` for status. Third-party code: `public/vendor/mediabunny.min.mjs` (MPL-2.0, unmodified).
 
 Code map: `src/worker.js` (routes), `src/director/` (registry, shared prompt, model adapter, action executor), `src/catalog/` (model registry, payload adapters), `src/routes/` (projects, jobs, directors, media), `public/js/` (app shell and views).

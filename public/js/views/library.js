@@ -133,6 +133,28 @@ export async function assetsView() {
 const SLOTS = [['face', 'Face close-up'], ['front', 'Front view'], ['three_quarter', 'Three-quarter'], ['profile_left', 'Left profile'], ['profile_right', 'Right profile'], ['full_body', 'Full body'], ['back', 'Back view'], ['outfit', 'Outfit'], ['style', 'Style']];
 const TRAITS = ['hair', 'skin', 'body', 'wardrobe', 'accessories', 'distinguishing', 'voice'];
 
+// Guided checklist: what a character needs before it gives consistent results.
+function readiness(ch) {
+  const has = (roles) => ch.refs.some((r) => roles.includes(r.role));
+  const approved = ch.refs.some((r) => r.approved && ['face', 'front'].includes(r.role));
+  const steps = [
+    ['Identity described', Boolean(ch.description)],
+    ['Face close-up', has(['face'])],
+    ['Front view', has(['front'])],
+    ['Full body', has(['full_body'])],
+    ['A face or front image approved', approved],
+    ['Identity locked', ch.locked],
+  ];
+  const done = steps.filter((x) => x[1]).length;
+  const face = ch.refs.find((r) => r.approved && ['face', 'front'].includes(r.role)) || ch.refs.find((r) => ['face', 'front'].includes(r.role));
+  return h('div', { class: 'card flat' },
+    h('div', { class: 'row between' }, h('b', {}, `Ready for production: ${done}/${steps.length}`), h('div', { class: 'progress', style: { flex: '1', maxWidth: '160px' } }, h('i', { style: { width: `${Math.round((done / steps.length) * 100)}%` } }))),
+    h('div', { class: 'chips wrap', style: { marginTop: '8px' } }, steps.map(([l, ok]) => h('span', { class: `chip ${ok ? 'ok' : ''}` }, `${ok ? '✓' : '○'} ${l}`))),
+    face ? h('div', { class: 'row', style: { marginTop: '10px' } },
+      h('button', { class: 'btn sm', onclick: () => { sessionStorage.setItem('afd.reference', face.url); location.hash = '#/picture'; } }, 'Use in Picture Maker'),
+      h('button', { class: 'btn sm', onclick: () => { sessionStorage.setItem('afd.firstFrame', face.url); location.hash = '#/movie'; } }, 'Use in Movie Maker')) : null);
+}
+
 async function editCharacter(c, rerender) {
   const b = await loadProject().catch(() => null);
   const name = h('input', { value: c?.name || '' });
@@ -148,6 +170,7 @@ async function editCharacter(c, rerender) {
       h('div', { class: 'grid g2' }, TRAITS.map((k) => field(k, traits[k]))),
       h('label', { class: 'toggle' }, locked, h('span', {}, h('b', {}, 'Lock identity'), h('div', { class: 'tiny muted' }, 'The Director may then change only wardrobe, accessories and voice.'))),
       save,
+      ch ? readiness(ch) : null,
       ch ? h('div', { class: 'stack' }, h('div', { class: 'sep' }), h('h2', {}, 'Reference images'), h('div', { class: 'tiny muted' }, 'Identity references (face, front, profiles) are sent first and act as the identity authority. Outfit and style references only control clothing and look.'),
         h('div', { class: 'grid thumbs' }, SLOTS.map(([role, label]) => {
           const refs = ch.refs.filter((r) => r.role === role);

@@ -1,3 +1,7 @@
+# Status update 2026-12-16 (Studio V2.2)
+
+New frontend (8-section navigation, project workspace, Makers, History), episode editor with continuity and browser MP4 joining, Director stages, private media, spending limit, 403 diagnostics. Status per item: see ROADMAP.md. Still nothing tested against the real iCreat API (needs the owner's approval to spend credits).
+
 # Status update 2026-12-16 (Studio V2.1)
 
 Studio V2 was rebuilt: D1/R2 persistence, job system, iCreat catalog with per-model adapters, Multi-Director system with action/approval layer, Character Lab, storyboard, timeline with browser export. See README for the verification table. Nothing has been tested against the real iCreat API yet.
