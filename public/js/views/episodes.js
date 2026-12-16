@@ -58,7 +58,7 @@ function clipCard(clip, i, ctx) {
     if (gen.dataset.sent) return;
     const m = model();
     if (!m) throw new Error('Choose a video model');
-    if (!confirm(`Generate clip ${i + 1} with ${m.name}?\n${estimate(m, settings).text}`)) return;
+    if (!(await confirmBox(`Generate clip ${i + 1} with ${m.name}?\n${estimate(m, settings).text}`, { title: 'Paid generation', ok: 'Generate' }))) return;
     await save();
     gen.dataset.sent = '1';
     const r = await api('POST', `/api/clips/${clip.id}/generate`, { idemKey: uid() });
@@ -91,7 +91,7 @@ function clipCard(clip, i, ctx) {
     h('details', { open: !current }, h('summary', {}, 'Prompt, model and settings'), h('div', { style: { marginTop: '8px' } },
       field('Prompt', prompt), field('Video model', modelSel), settingsBox, est,
       h('div', { class: 'row', style: { marginTop: '8px' } }, h('button', { class: 'btn sm', onclick: (e) => guard(e.target, async () => { await save(); toast('Clip saved', 'ok'); }) }, 'Save'), gen,
-        h('button', { class: 'btn sm ghost danger', onclick: async () => { if (!confirmBox('Remove this clip slot? Its takes stay in the Asset Library.')) return; await api('DELETE', `/api/clips/${clip.id}`); reload(); } }, 'Remove')))),
+        h('button', { class: 'btn sm ghost danger', onclick: async () => { if (!(await confirmBox('Remove this clip slot? Its takes stay in the Asset Library.'))) return; await api('DELETE', `/api/clips/${clip.id}`); reload(); } }, 'Remove')))),
     takes);
 }
 
@@ -112,7 +112,7 @@ async function episodeDetail(eid, rerender) {
     stitch.onclick = () => guard(stitch, async () => {
       const use = approved.length ? approved : withTake;
       if (!use.length) throw new Error('Generate at least one clip first');
-      if (approved.length && approved.length < withTake.length && !confirmBox(`Only ${approved.length} of ${withTake.length} clips are approved. Stitch only the approved ones?`)) return;
+      if (approved.length && approved.length < withTake.length && !(await confirmBox(`Only ${approved.length} of ${withTake.length} clips are approved. Stitch only the approved ones?`))) return;
       const takes = use.map((c) => c.takes.find((t) => t.id === c.current_asset));
       toast('Stitching in real time. Keep this screen open.');
       const blob = await render(takes.map((t) => ({ track: 'video', asset_id: t.id, trim_in: 0, trim_out: null, data: { transition: 'cut', volume: 1 } })), takes, aspect, (p) => { bar.firstChild.style.width = `${Math.round(p * 100)}%`; });
@@ -140,8 +140,8 @@ async function episodeDetail(eid, rerender) {
 export async function episodesView({ rerender }) {
   const b = await loadProject(true);
   if (!b) return h('div', {}, await header('Episodes', 'Clips, takes and final episodes'), needProject());
-  const eid = location.hash.split('/')[2];
-  if (eid) return h('div', {}, await header('Episode Studio', b.project.title, [h('a', { class: 'btn sm', href: '#/episodes' }, '← All episodes')]), await episodeDetail(eid, rerender));
+  const eid = (location.hash.match(/episodes\/([^/?]+)/) || [])[1];
+  if (eid) return h('div', {}, await header('Episode Studio', b.project.title, [h('a', { class: 'btn sm', href: '#/project/episodes' }, '← All episodes')]), await episodeDetail(eid, rerender));
   const cat = await loadCatalog();
   const title = h('input', { placeholder: `Episode ${(b.episodes?.length || 0) + 1}` });
   const count = h('input', { type: 'number', min: 1, max: 120, value: 6 });
@@ -151,11 +151,11 @@ export async function episodesView({ rerender }) {
   const create = h('button', { class: 'btn primary block', type: 'submit' }, 'Create episode');
   const form = h('form', { class: 'card', onsubmit: (e) => { e.preventDefault(); guard(create, async () => {
     const r = await api('POST', `/api/projects/${b.project.id}/episodes`, { title: title.value, clips: Number(count.value), clip_seconds: Number(secs.value), model_id: model.value, from_shots: fromShots.checked, settings: { aspect: b.project.aspect } });
-    location.hash = `#/episodes/${r.episode.id}`;
+    location.hash = `#/project/episodes/${r.episode.id}`;
   }); } }, h('h2', {}, 'New episode'), field('Title', title), h('div', { class: 'grid g2' }, field('Number of clips', count), field('Seconds per clip', secs)),
   field('Video model for all clips', model, 'You can change it per clip.'),
   h('label', { class: 'toggle', style: { marginBottom: '12px' } }, fromShots, b.shots.length ? `One clip per storyboard shot (${b.shots.length}), using its video prompt` : 'No storyboard shots yet'), create);
-  const list = b.episodes?.length ? h('div', { class: 'grid auto' }, b.episodes.map((e) => h('a', { class: 'card', href: `#/episodes/${e.id}`, style: { textDecoration: 'none', color: 'inherit' } },
+  const list = b.episodes?.length ? h('div', { class: 'grid auto' }, b.episodes.map((e) => h('a', { class: 'card', href: `#/project/episodes/${e.id}`, style: { textDecoration: 'none', color: 'inherit' } },
     h('h3', {}, e.title), h('div', { class: 'tiny muted' }, `${e.clips} clips · ${e.ready} generated · ${e.approved} approved`), h('div', { class: 'progress', style: { marginTop: '8px' } }, h('i', { style: { width: `${e.clips ? Math.round((e.approved / e.clips) * 100) : 0}%` } })))))
     : h('div', { class: 'empty' }, h('b', {}, 'No episodes yet'), 'An episode is a row of short clips (for example 6 × 5 s) that you generate, review, replace and stitch.');
   return h('div', {}, await header('Episodes', 'Generate short clips, replace any one, stitch the final episode'), h('div', { class: 'split' }, form, list));

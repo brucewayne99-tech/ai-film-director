@@ -48,7 +48,7 @@ async function shotSheet(shot, rerender) {
         h('div', { class: 'row' },
           h('button', { class: 'btn sm', onclick: async () => { setBundle(await api('PATCH', `/api/projects/${pid}/shots/${shot.id}`, { status: 'approved' })); toast('Shot approved', 'ok'); } }, '✓ Approve shot'),
           h('button', { class: 'btn sm', onclick: async () => { setBundle(await api('PATCH', `/api/projects/${pid}/shots/${shot.id}`, { status: 'needs_revision' })); toast('Marked for revision'); } }, 'Needs revision'),
-          h('button', { class: 'btn sm danger', onclick: async () => { if (!confirmBox('Delete this shot?')) return; setBundle(await api('DELETE', `/api/projects/${pid}/shots/${shot.id}`)); close(); rerender(); } }, 'Delete')));
+          h('button', { class: 'btn sm danger', onclick: async () => { if (!(await confirmBox('Delete this shot?'))) return; setBundle(await api('DELETE', `/api/projects/${pid}/shots/${shot.id}`)); close(); rerender(); } }, 'Delete')));
     } else if (t === 'keyframe') {
       body.replaceChildren(await genPanel({ kind: 'image', shot, prompt: inputs.imagePrompt.value, modelId: d.keyframeModel, initialRefs: charRefs, onChange: () => {} }));
     } else if (t === 'video') {
@@ -80,7 +80,7 @@ export async function storyboardView({ rerender }) {
   };
   const askDirector = (msg) => async (e) => guard(e.target, async () => {
     const r = await api('POST', `/api/projects/${project.id}/director`, { message: msg });
-    setBundle(r.project); toast('The Director replied with proposals', 'ok'); location.hash = '#/director';
+    setBundle(r.project); toast('The Director replied with proposals', 'ok'); location.hash = '#/project/plan';
   });
   const cards = shots.map((s, i) => {
     const kf = assetById(b, s.keyframe_asset), vid = assetById(b, s.video_asset);
@@ -98,5 +98,5 @@ export async function storyboardView({ rerender }) {
       h('button', { class: 'btn sm', onclick: async () => { setBundle(await api('POST', `/api/projects/${project.id}/shots`, { data: {} })); rerender(); } }, '+ Add shot'),
       missingKf ? h('button', { class: 'btn sm', onclick: askDirector(`Propose keyframe generate actions for the ${missingKf} shots that have no keyframe. Use the best integrated image model for identity consistency, attach character references, and write each prompt for that model.`) }, `✦ Plan ${missingKf} keyframes`) : null,
       readyToAnimate ? h('button', { class: 'btn sm', onclick: askDirector(`Propose video generate actions for the ${readyToAnimate} shots that have a keyframe but no video. Use the keyframe, keep continuity with the previous shot, and choose durations within each model's limits.`) }, `✦ Plan ${readyToAnimate} animations`) : null),
-    shots.length ? h('div', { class: 'board' }, cards) : h('div', { class: 'empty' }, h('b', {}, 'No shots yet'), 'Ask the AI Director to plan the shot list, or add shots by hand.', h('div', { style: { marginTop: '12px' } }, h('a', { class: 'btn primary', href: '#/director' }, 'Open the Director'))));
+    shots.length ? h('div', { class: 'board' }, cards) : h('div', { class: 'empty' }, h('b', {}, 'No shots yet'), 'Ask the AI Director to plan the shot list, or add shots by hand.', h('div', { style: { marginTop: '12px' } }, h('a', { class: 'btn primary', href: '#/project/plan' }, 'Open the Director'))));
 }

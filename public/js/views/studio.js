@@ -1,7 +1,20 @@
-import { h, state, api, toast, guard, field, select, selectCustom, loadProject, loadCatalog, loadDirectors, loadOverrides, estimate, dl, setBundle, chip, uid, watchJob, uploadFile, filePicker, mediaEl, sheet, fmtCost, ago, PENDING } from '../core.js';
+import { h, state, api, toast, guard, modelPicker, isVideoModel, verifyChip, priceShort, ApiError, field, select, selectCustom, loadProject, loadCatalog, loadDirectors, loadOverrides, estimate, dl, setBundle, chip, uid, watchJob, uploadFile, filePicker, mediaEl, sheet, fmtCost, ago, PENDING, confirmBox, openViewer, mediaCard, pageHead } from '../core.js';
 import { header, diagnoseButton } from './common.js';
 
-const isVideoModel = (m) => m.tasks.some((t) => t.includes('video'));
+// Preset chips add visible words to the prompt. Nothing is added behind the user's back.
+const PRESETS = {
+  image: [['Cinematic', 'cinematic film still, shallow depth of field, natural film grain'], ['Portrait', 'close-up portrait, 85mm lens, soft key light'], ['Golden hour', 'golden hour backlight, warm tones'], ['Night neon', 'night, neon reflections on wet street'], ['Studio', 'clean studio background, even soft light'], ['Full body', 'full body shot, head to toe in frame']],
+  video: [['Slow push-in', 'slow camera push-in'], ['Handheld', 'subtle handheld camera'], ['Orbit', 'camera slowly orbits the subject'], ['Static', 'locked-off static camera'], ['Tracking', 'smooth tracking shot following the subject'], ['Rain', 'light rain, wet reflections'], ['Dialogue', 'the character speaks the line with natural lip movement']],
+};
+function presetChips(kind, box) {
+  return h('div', { class: 'chips', style: { marginTop: '-4px' } }, PRESETS[kind].map(([label, text]) => h('button', { type: 'button', class: 'chip', title: text, onclick: () => {
+    const v = box.value.trim();
+    if (v.includes(text)) return;
+    box.value = v ? `${v}${/[.,]$/.test(v) ? '' : ','} ${text}` : text;
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  } }, `+ ${label}`)));
+}
+
 export const REF_ROLES = ['face', 'front', 'three_quarter', 'profile_left', 'profile_right', 'full_body', 'back', 'outfit', 'style', 'composition', 'background', 'keyframe'];
 
 // Lets the user choose media from the project, the character library, or a new upload.
@@ -36,7 +49,7 @@ export function viewFull(asset) {
     isVideo ? h('video', { src: asset.url, controls: true, playsinline: true, autoplay: true, style: { width: '100%', maxHeight: '75vh', background: '#000', borderRadius: '10px' } })
       : h('img', { src: asset.url, style: { width: '100%', borderRadius: '10px' } }),
     h('div', { class: 'row' }, h('a', { class: 'btn sm primary', href: dl(asset.url), download: '' }, '⬇ Download original'),
-      asset.kind === 'image' ? h('button', { class: 'btn sm', onclick: () => { sessionStorage.setItem('afd.firstFrame', asset.url); location.hash = '#/video'; } }, 'Use as video first frame') : null),
+      asset.kind === 'image' ? h('button', { class: 'btn sm', onclick: () => { sessionStorage.setItem('afd.firstFrame', asset.url); location.hash = '#/movie'; } }, 'Use as video first frame') : null),
     asset.prompt ? h('details', {}, h('summary', {}, 'Prompt and settings'), h('div', { class: 'small', style: { whiteSpace: 'pre-wrap', marginTop: '6px' } }, asset.prompt),
       asset.meta?.settings ? h('pre', { class: 'mono' }, JSON.stringify({ ...asset.meta.settings, prompt: undefined }, null, 2)) : null) : null));
 }
@@ -57,31 +70,26 @@ export function resultTile(asset, { bundle, shot, aspect, onChange, selectable }
 }
 
 // Shared generation panel for Image Studio, Video Studio and the shot editor.
-export async function genPanel({ kind, shot = null, prompt = '', modelId = null, onChange, firstFrameUrl = null, initialRefs = [] }) {
+export async function genPanel({ compact = false, kind, shot = null, prompt = '', modelId = null, onChange, firstFrameUrl = null, initialRefs = [] }) {
   const cat = await loadCatalog();
   const b = await loadProject().catch(() => null);
   const models = cat.models.filter((m) => isVideoModel(m) === (kind === 'video'));
-  const usable = models.filter((m) => m.status !== 'listed');
-  const listed = models.filter((m) => m.status === 'listed');
-  const spicyOnly = h('input', { type: 'checkbox' });
-  const modelSel = h('select');
-  const fillModels = () => {
-    const keep = modelSel.value || modelId;
-    const f = (list) => list.filter((m) => !spicyOnly.checked || m.spicy);
-    modelSel.replaceChildren(
-      h('optgroup', { label: 'Ready to generate' }, f(usable).map((m) => h('option', { value: m.id, selected: m.id === keep }, `${m.name}${m.status === 'beta' ? ' (beta)' : ''}`))),
-      h('optgroup', { label: 'In catalog, not integrated yet' }, f(listed).map((m) => h('option', { value: m.id, disabled: true }, m.name))));
-    if (!modelSel.value && f(usable)[0]) modelSel.value = f(usable)[0].id;
-  };
-  fillModels();
-  spicyOnly.onchange = () => { fillModels(); renderControls(); };
-
+  const reuseRaw = !shot && sessionStorage.getItem(`afd.reuse.${kind}`);
+  if (reuseRaw) {
+    sessionStorage.removeItem(`afd.reuse.${kind}`);
+    try { const r = JSON.parse(reuseRaw); prompt = r.prompt || prompt; modelId = r.model || modelId; } catch { /* ignore */ }
+  }
+  await loadOverrides().catch(() => ({}));
+  const modelSel = modelPicker(models, modelId || sessionStorage.getItem(`afd.model.${kind}`), { title: kind === 'video' ? 'Choose a video model' : 'Choose an image model' });
+  modelSel.addEventListener('change', () => sessionStorage.setItem(`afd.model.${kind}`, modelSel.value));
   await loadOverrides().catch(() => ({}));
   const pid = b?.project.id || null;
   let modes = b?.modes || (await api('GET', `/api/modes${pid ? `?project=${pid}` : ''}`).catch(() => ({ image: 'manual', video: 'manual' })));
   const modeBox = h('div');
   const directorBox = h('div');
   const callInfo = h('div', { class: 'tiny', style: { margin: '4px 0 8px' } });
+  const refFromViewer = sessionStorage.getItem('afd.reference');
+  if (refFromViewer) { initialRefs = [...initialRefs, { url: refFromViewer, role: 'style' }]; sessionStorage.removeItem('afd.reference'); }
   const pending = sessionStorage.getItem('afd.firstFrame');
   if (pending && kind === 'video' && !firstFrameUrl) { firstFrameUrl = pending; initialRefs = [{ url: pending, role: 'keyframe' }, ...initialRefs]; sessionStorage.removeItem('afd.firstFrame'); }
   const promptBox = h('textarea', { style: { minHeight: '140px' }, placeholder: kind === 'video' ? 'Describe motion, camera and sound. Sent exactly as written.' : 'Describe the image. Sent exactly as written.' }, prompt);
@@ -137,7 +145,7 @@ export async function genPanel({ kind, shot = null, prompt = '', modelId = null,
     ctl.auto ? h('label', { class: 'toggle', style: { marginBottom: '10px' } }, ctl.auto, 'Let the model choose the duration') : null,
     ctl.audio ? h('label', { class: 'toggle', style: { marginBottom: '10px' } }, ctl.audio, 'Generate native audio') : null,
     ctl.negative && field('Negative prompt', ctl.negative));
-    info.replaceChildren(h('div', { class: 'row', style: { margin: '8px 0' } }, chip(m.status), m.spicy ? chip('Spicy', 'spicy') : null, chip(m.idSource === 'confirmed' ? 'ID confirmed' : 'ID from docs URL', m.idSource === 'confirmed' ? 'ok' : 'warn'),
+    info.replaceChildren(h('div', { class: 'row', style: { margin: '8px 0' } }, m.spicy ? chip('Spicy', 'spicy') : null, chip(m.idSource === 'confirmed' ? 'ID confirmed' : 'ID from docs URL', m.idSource === 'confirmed' ? 'ok' : 'warn'),
       h('span', { class: 'chip' }, m.priceTable?.table ? `Price: ${Object.entries(m.priceTable.table).map(([k, v]) => `${k} $${v}`).join(' · ')}/${m.priceTable.unit}` : m.priceTable?.amount != null ? `Price: $${m.priceTable.amount}/${m.priceTable.unit}` : m.price ? `Price: from $${m.price.from}/${m.price.unit}` : 'Price: not listed'), h('a', { class: 'chip', href: m.docs, target: '_blank', rel: 'noopener' }, 'Docs ↗')),
     m.notes ? h('div', { class: 'tiny', style: { color: 'var(--warn)' } }, m.notes) : null,
     h('details', {}, h('summary', {}, 'Prompt guide for this model (not added to your prompt)'), h('div', { class: 'small muted', style: { marginTop: '6px' } }, m.playbook)));
@@ -220,18 +228,28 @@ export async function genPanel({ kind, shot = null, prompt = '', modelId = null,
     const est = estimate(m, input, n);
     go.dataset.busy = '1';
     setTimeout(() => { delete go.dataset.busy; }, 4000);
-    if (!confirm(`Send ${n > 1 ? `${n} paid requests` : 'a paid request'} to ${m.name}?\n${est.text}`)) return;
+    if (!(await confirmBox(`Send ${n > 1 ? `${n} paid requests` : 'a paid request'} to ${m.name}?\n${est.text}`, { title: 'Paid generation', ok: 'Generate' }))) return;
     status.textContent = '';
+    let allowOverLimit = false;
     for (let i = 0; i < n; i++) {
-      const r = await api('POST', '/api/jobs', { idemKey: uid(), model_id: m.id, input, project_id: b?.project.id, shot_id: shot?.id, mode: modes[kind] });
+      const body = { idemKey: uid(), model_id: m.id, input, project_id: b?.project.id, shot_id: shot?.id, mode: modes[kind], purpose: shot ? 'shot' : kind };
+      let r;
+      try { r = await api('POST', '/api/jobs', { ...body, allowOverLimit }); }
+      catch (e) {
+        if (!(e instanceof ApiError) || e.code !== 'daily_limit') throw e;
+        if (!(await confirmBox(`${e.message}\n\nGenerate anyway, just this time?`, { title: 'Daily spending limit', ok: 'Generate anyway' }))) return;
+        allowOverLimit = true;
+        r = await api('POST', '/api/jobs', { ...body, allowOverLimit });
+      }
       showJob(r.job);
     }
     status.textContent = 'Submitted. The result is downloaded into your Studio automatically. You can leave this page.';
   });
 
   return h('div', { class: 'stack' },
-    h('label', { class: 'toggle spicy' }, spicyOnly, h('span', {}, h('b', {}, 'Spicy Mode'), h('div', { class: 'tiny muted' }, 'Shows only Spicy model variants. Your prompt is never changed.'))),
-    modeBox, callInfo, field('Model', modelSel), info, directorBox, field('Prompt', promptBox), controlsBox, refsBox, estBox, go, status, results);
+    modeBox, callInfo, field('Model', modelSel), info, directorBox, field('Prompt', promptBox), presetChips(kind, promptBox),
+    h('details', { open: !compact }, h('summary', {}, 'Settings, references and frames'), h('div', { style: { marginTop: '8px' } }, controlsBox, refsBox)),
+    h('div', { class: 'actionbar' }, estBox, go), status, results);
 }
 
 function storeFailed(tile, job, again) {

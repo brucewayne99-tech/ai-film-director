@@ -39,7 +39,7 @@ export const state = {
   setToken(t) { this.token = t; store.set('afd.token', t); },
 };
 
-export class ApiError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+export class ApiError extends Error { constructor(status, msg, data = {}) { super(msg); this.status = status; this.data = data; this.code = data.code; } }
 
 export async function api(method, path, body, { raw } = {}) {
   const headers = {};
@@ -53,7 +53,7 @@ export async function api(method, path, body, { raw } = {}) {
   let data = {};
   try { data = await res.json(); } catch { /* empty */ }
   if (res.status === 401 && path !== '/api/login') { state.setToken(null); location.hash = '#/login'; }
-  if (!res.ok) throw new ApiError(res.status, data.error || res.statusText);
+  if (!res.ok) throw new ApiError(res.status, data.error || res.statusText, data);
   return data;
 }
 
@@ -71,20 +71,32 @@ export async function guard(btn, fn) {
   finally { if (btn) { btn.disabled = false; btn.textContent = label; } }
 }
 
-export function sheet(title, content, { onClose } = {}) {
+export function sheet(title, content, { onClose, wide } = {}) {
   const close = () => { if (!bg.isConnected) return; bg.remove(); window.removeEventListener('hashchange', close); document.removeEventListener('keydown', esc); onClose?.(); };
   const esc = (e) => { if (e.key === 'Escape') close(); };
   window.addEventListener('hashchange', close);
   document.addEventListener('keydown', esc);
   const bg = h('div', { class: 'sheet-bg', onclick: (e) => { if (e.target === bg) close(); } },
-    h('div', { class: 'sheet', role: 'dialog', 'aria-label': title },
-      h('div', { class: 'row between', style: { marginBottom: '12px' } }, h('h2', { style: { margin: 0 } }, title), h('button', { class: 'btn sm ghost', onclick: close, 'aria-label': 'Close' }, '✕')),
+    h('div', { class: `sheet${wide ? ' wide' : ''}`, role: 'dialog', 'aria-label': title },
+      h('div', { class: 'sheet-head' }, h('h2', {}, title), h('button', { class: 'btn sm ghost icon', onclick: close, 'aria-label': 'Close' }, '✕')),
       content));
   document.body.append(bg);
   return close;
 }
 
-export function confirmBox(message) { return window.confirm(message); }
+// Promise-based dialog that replaces window.confirm (which some Android webviews block or style badly).
+export function ask(message, { title = 'Please confirm', ok = 'Continue', cancel = 'Cancel', danger = false } = {}) {
+  return new Promise((resolve) => {
+    let answered = false;
+    const finish = (v) => { if (answered) return; answered = true; close(); resolve(v); };
+    const okBtn = h('button', { class: `btn ${danger ? 'danger' : 'primary'}`, onclick: () => finish(true) }, ok);
+    const close = sheet(title, h('div', { class: 'dialog' }, h('div', { class: 'msgtext' }, message),
+      h('div', { class: 'row', style: { justifyContent: 'flex-end' } }, h('button', { class: 'btn ghost', onclick: () => finish(false) }, cancel), okBtn)),
+    { onClose: () => { if (!answered) { answered = true; resolve(false); } } });
+    setTimeout(() => okBtn.focus(), 30);
+  });
+}
+export const confirmBox = (message, opts) => ask(message, opts);
 
 export const field = (label, input, hint) => h('div', { class: 'field' }, h('label', { class: 'f' }, label), input, hint && h('div', { class: 'tiny faint', style: { marginTop: '4px' } }, hint));
 
@@ -125,9 +137,9 @@ export async function loadProject(force) {
 }
 export const setBundle = (b) => { if (b?.project) state.bundle = b; return b; };
 
-export async function uploadFile(file) {
-  if (file.size > 50 * 1024 * 1024) throw new Error('File is larger than 50 MB');
-  return api('POST', '/api/media', undefined, { raw: file });
+export async function uploadFile(file, purpose) {
+  if (file.size > 95 * 1024 * 1024) throw new Error('File is larger than 95 MB');
+  return api('POST', `/api/media${purpose ? `?purpose=${purpose}` : ''}`, undefined, { raw: file });
 }
 
 export function filePicker(accept, onFile, label = 'Upload') {
@@ -223,3 +235,96 @@ export function selectCustom(options, value, placeholder = 'Type a value') {
   wrap.addEventListener('input', () => wrap.dispatchEvent(new Event('change', { bubbles: true })));
   return wrap;
 }
+
+// ----- shared production UI -----
+export const VERIFY = {
+  verified: ['Verified', 'ok', 'A real generation with this model succeeded in this Studio.'],
+  documented: ['Documented', 'info', 'The request format is documented by iCreat but not yet tested here.'],
+  experimental: ['Experimental', 'warn', 'Part of the request format is not documented. It may fail.'],
+  unavailable: ['Unavailable', 'err', 'Listed by iCreat but not integrated, so it cannot generate.'],
+};
+export const verifyChip = (v) => { const [l, k, t] = VERIFY[v] || VERIFY.documented; return h('span', { class: `chip ${k}`, title: t }, l); };
+export const isVideoModel = (m) => m.tasks.some((t) => t.includes('video'));
+export const priceShort = (m) => {
+  const p = priceOf(m);
+  if (!p) return 'price unknown';
+  if (p.amount != null) return `$${Number(p.amount).toFixed(3).replace(/0+$/, '').replace(/\.$/, '')}/${p.unit === 'second' ? 's' : p.unit}`;
+  const vals = p.all ? Object.values(m.priceTable.table) : [];
+  return vals.length ? `from $${Math.min(...vals)}/${p.unit === 'second' ? 's' : p.unit}` : 'price unknown';
+};
+
+// Searchable model picker. Behaves like a <select>: has .value and fires "change".
+export function modelPicker(models, value, { title = 'Choose a model' } = {}) {
+  const btn = h('button', { type: 'button', class: 'btn block', style: { justifyContent: 'space-between', height: 'auto', padding: '10px 12px', textAlign: 'left' } });
+  let current = models.find((m) => m.id === value && m.verification !== 'unavailable') || models.find((m) => m.verification !== 'unavailable') || null;
+  const draw = () => btn.replaceChildren(
+    h('span', { style: { minWidth: 0, overflow: 'hidden' } }, h('div', { style: { overflow: 'hidden', textOverflow: 'ellipsis' } }, current ? current.name : 'Choose a model'),
+      current ? h('div', { class: 'tiny faint', style: { fontWeight: 400 } }, `${current.provider} · ${priceShort(current)}`) : null),
+    h('span', { class: 'row nowrap', style: { gap: '6px' } }, current ? verifyChip(current.verification) : null, h('span', { class: 'faint' }, '▾')));
+  draw();
+  Object.defineProperty(btn, 'value', { get: () => current?.id || '', set: (v) => { current = models.find((m) => m.id === v) || current; draw(); } });
+  btn.addEventListener('click', () => {
+    const q = h('input', { placeholder: 'Search name, provider or ID', type: 'search' });
+    const filt = { v: '' };
+    const seg = h('div', { class: 'seg' });
+    const list = h('div', { class: 'list' });
+    const more = h('button', { class: 'btn sm block', style: { marginTop: '8px' } }, 'Show more');
+    let shown = 20;
+    const draw2 = () => {
+      const term = q.value.toLowerCase().trim();
+      const rows = models.filter((m) => (!filt.v || (filt.v === 'spicy' ? m.spicy : m.verification === filt.v)) && `${m.name} ${m.provider} ${m.id}`.toLowerCase().includes(term))
+        .sort((a, b) => (a.verification === 'unavailable') - (b.verification === 'unavailable'));
+      list.replaceChildren(...rows.slice(0, shown).map((m) => h('button', { type: 'button', class: 'lrow', disabled: m.verification === 'unavailable', style: { width: '100%', background: 'none', border: 0, textAlign: 'left', cursor: m.verification === 'unavailable' ? 'default' : 'pointer', opacity: m.verification === 'unavailable' ? 0.5 : 1, padding: '10px 2px', minHeight: '52px' },
+        onclick: () => { current = m; draw(); close(); btn.dispatchEvent(new Event('change', { bubbles: true })); } },
+      h('div', { class: 'main' }, h('div', { class: 't' }, m.name, m.id === current?.id ? ' ✓' : ''), h('div', { class: 's' }, `${m.provider} · ${m.tasks.join(', ')} · ${priceShort(m)}`)),
+      m.spicy ? chip('Spicy', 'spicy') : null, verifyChip(m.verification))));
+      if (!rows.length) list.replaceChildren(h('p', { class: 'muted small' }, 'No model matches.'));
+      more.classList.toggle('hide', rows.length <= shown);
+      more.textContent = `Show more (${rows.length - shown} left)`;
+    };
+    seg.replaceChildren(...[['', 'All'], ['verified', 'Verified'], ['documented', 'Documented'], ['experimental', 'Experimental'], ['spicy', 'Spicy']].map(([v, l]) => h('button', { type: 'button', class: v === filt.v ? 'on' : '', onclick: (e) => { filt.v = v; shown = 20; seg.querySelectorAll('button').forEach((b) => b.classList.remove('on')); e.currentTarget.classList.add('on'); draw2(); } }, l)));
+    q.addEventListener('input', () => { shown = 20; draw2(); });
+    more.onclick = () => { shown += 20; draw2(); };
+    const close = sheet(title, h('div', { class: 'stack-sm' }, h('div', { class: 'search' }, q), seg, list, more));
+    draw2();
+    setTimeout(() => q.focus(), 50);
+  });
+  return btn;
+}
+
+export const isVideoAsset = (a) => a && (a.kind === 'video' || a.kind === 'export' || a.kind === 'episode' || /\.(mp4|webm|mov)(\?|$)/i.test(a.url || ''));
+
+// Full-screen preview with production actions. extra: array of buttons added after the defaults.
+export function openViewer(asset, { title, info, extra = [] } = {}) {
+  const video = isVideoAsset(asset);
+  const media = video ? h('video', { src: asset.url, controls: true, playsinline: true, autoplay: true, preload: 'metadata' }) : h('img', { src: asset.url, alt: (asset.prompt || 'Generated media').slice(0, 80) });
+  const close = sheet(title || (video ? 'Video' : 'Image'), h('div', { class: 'viewer' },
+    h('div', { class: 'stage' }, media),
+    h('div', { class: 'row' }, h('a', { class: 'btn sm primary', href: dl(asset.url), download: '' }, '⬇ Download'),
+      !video ? h('button', { class: 'btn sm', onclick: () => { sessionStorage.setItem('afd.firstFrame', asset.url); location.hash = '#/movie'; } }, 'Animate in Movie Maker') : null,
+      !video ? h('button', { class: 'btn sm', onclick: () => { sessionStorage.setItem('afd.reference', asset.url); location.hash = '#/picture'; } }, 'Use as reference') : null,
+      ...extra.map((x) => (typeof x === 'function' ? x(() => close()) : x))),
+    info || null), { wide: true });
+  return close;
+}
+
+export function mediaCard(asset, { label, sub, state: st, onClick } = {}) {
+  const video = isVideoAsset(asset);
+  const thumb = !asset?.url ? h('div', { class: 'placeholder', style: { borderRadius: 0, height: '100%' } }, st?.text || 'No file')
+    : video ? (asset.last_frame || asset.poster ? h('img', { src: asset.last_frame || asset.poster, loading: 'lazy', alt: '' }) : h('video', { src: `${asset.url}#t=0.1`, muted: true, playsinline: true, preload: 'metadata' }))
+      : h('img', { src: asset.url, loading: 'lazy', alt: '' });
+  return h('button', { type: 'button', class: 'mcard', onclick: onClick },
+    h('div', { class: 'thumb' }, thumb, st ? h('span', { class: `chip state ${st.kind || ''}`, style: { background: 'rgba(0,0,0,.7)' } }, st.label) : null, video && asset?.url ? h('span', { class: 'play' }, '▶ video') : null),
+    h('div', { class: 'meta' }, h('div', { class: 't clamp2' }, label || ''), sub ? h('div', { class: 's' }, sub) : null));
+}
+
+export function pageHead(title, sub, actions = []) {
+  return h('div', { class: 'page-head' }, h('div', { class: 't' }, h('h1', {}, title), sub ? h('div', { class: 'sub' }, sub) : null),
+    actions.length ? h('div', { class: 'acts' }, actions) : null);
+}
+export const segmented = (options, value, onPick) => {
+  const el = h('div', { class: 'seg', role: 'tablist' });
+  const draw = (v) => el.replaceChildren(...options.map(([k, l]) => h('button', { type: 'button', class: k === v ? 'on' : '', role: 'tab', onclick: () => { draw(k); onPick(k); } }, l)));
+  draw(value);
+  return el;
+};

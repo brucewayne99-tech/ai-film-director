@@ -14,10 +14,10 @@ export async function instructionsView({ rerender }) {
   const modelId = params.get('m') || b?.project.director_model || def;
   const scope = kind === 'shared' ? 'shared' : kind === 'director' ? `director:${modelId}` : kind === 'project' ? `project:${b?.project.id}` : `project:${b?.project.id}|director:${modelId}`;
   const needsProject = kind.startsWith('project') && !b;
-  const go = (k, m) => { location.hash = `#/instructions?k=${k}${m ? `&m=${encodeURIComponent(m)}` : ''}`; };
+  const go = (k, m) => { location.hash = `#/settings/instructions?k=${k}${m ? `&m=${encodeURIComponent(m)}` : ''}`; };
 
   const scopeBar = h('div', { class: 'card' },
-    h('div', { class: 'tabs' }, Object.entries(SCOPE_LABEL).map(([k, l]) => h('button', { class: `btn sm ${k === kind ? 'on' : ''}`, disabled: k.startsWith('project') && !b, onclick: () => go(k, modelId) }, l))),
+    h('div', { class: 'seg', style: { marginBottom: '10px' } }, Object.entries(SCOPE_LABEL).map(([k, l]) => h('button', { class: k === kind ? 'on' : '', disabled: k.startsWith('project') && !b, onclick: () => go(k, modelId) }, l))),
     kind.includes('director') ? field('Director', select(directors.map((d) => [d.model_id, d.label]), modelId, { onchange: (e) => go(kind, e.target.value) })) : null,
     h('div', { class: 'tiny muted' }, 'Layers apply in order: Defaults → All Directors → One Director → This project → This project + Director. A layer only stores what you change in it.'));
   if (needsProject) return h('div', {}, await header('Director Instructions', 'Control how each Director thinks and writes'), scopeBar, h('div', { class: 'empty' }, 'Open a project to edit project instructions.'));
@@ -36,8 +36,9 @@ export async function instructionsView({ rerender }) {
     const title = h('input', { value: s.title, oninput: () => { s.title = title.value; s.dirty = true; } });
     const text = h('textarea', { style: { minHeight: '110px' }, oninput: () => { s.text = text.value; s.dirty = true; } }, s.text);
     const enabled = h('input', { type: 'checkbox', checked: s.enabled !== false, onchange: () => { s.enabled = enabled.checked; s.dirty = true; } });
-    return h('div', { class: 'card', style: { borderColor: s.own || s.dirty ? '#5c4720' : '' } },
-      h('div', { class: 'row between', style: { marginBottom: '8px' } }, sourceChip(s.dirty ? scope : s.source, scope),
+    return h('details', { class: 'card', open: s.dirty || !s.title, style: { borderColor: s.own || s.dirty ? '#5c4720' : '' } },
+      h('summary', { class: 'row between nowrap', style: { color: 'var(--text)' } }, h('b', { style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, s.title || 'Untitled'), h('span', { class: 'row nowrap', style: { gap: '6px' } }, s.enabled === false ? chip('off', 'err') : null, sourceChip(s.dirty ? scope : s.source, scope))),
+      h('div', { class: 'row between', style: { margin: '8px 0' } }, h('span', { class: 'tiny faint' }, 'Edit, switch off or reset this section.'),
         h('div', { class: 'row' }, h('label', { class: 'row small' }, enabled, 'On'),
           s.own ? h('button', { class: 'btn sm ghost', onclick: () => { sections[i] = { ...s, removeHere: true }; save(); } }, 'Reset to inherited') : null,
           !DEFAULT_IDS.has(s.id) && s.source === scope ? h('button', { class: 'btn sm ghost danger', onclick: () => { sections.splice(i, 1); save(true); } }, 'Delete') : null)),
@@ -63,7 +64,7 @@ export async function instructionsView({ rerender }) {
   const addBtn = h('button', { class: 'btn sm', onclick: () => { sections.push({ id: `custom-${Date.now().toString(36)}`, title: 'New section', text: '', enabled: true, source: scope, own: false, dirty: true }); drawSections(); } }, '+ Add section');
   const saveBtn = h('button', { class: 'btn primary' }, 'Save changes');
   saveBtn.onclick = () => guard(saveBtn, () => save());
-  const resetAll = h('button', { class: 'btn sm danger', disabled: !own, onclick: async () => { if (!confirmBox(`Remove every custom instruction in "${SCOPE_LABEL[kind]}"?`)) return; await api('DELETE', `/api/director-config?scope=${encodeURIComponent(scope)}`); toast('Reset'); rerender(); } }, 'Reset this layer');
+  const resetAll = h('button', { class: 'btn sm danger', disabled: !own, onclick: async () => { if (!(await confirmBox(`Remove every custom instruction in "${SCOPE_LABEL[kind]}"?`))) return; await api('DELETE', `/api/director-config?scope=${encodeURIComponent(scope)}`); toast('Reset'); rerender(); } }, 'Reset this layer');
   const exportBtn = h('button', { class: 'btn sm', onclick: async () => {
     const data2 = await api('GET', '/api/director-config/export');
     const url = URL.createObjectURL(new Blob([JSON.stringify(data2, null, 2)], { type: 'application/json' }));

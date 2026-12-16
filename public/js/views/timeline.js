@@ -193,5 +193,5 @@ export async function audioView({ rerender }) {
         h('div', { class: 'sep' }), h('h3', {}, 'AI audio'),
         h('p', { class: 'small muted' }, 'iCreat\'s documentation (synced 2026-12-16) lists no text-to-speech or music model with a public API schema, so there is no AI voice generator here yet. Video models with native audio (Seedance 2.5, Seedance 2.0) can generate dialogue and ambience inside each clip: turn on "Generate native audio" in Video Studio.')),
       h('div', { class: 'card' }, h('h2', {}, `Project audio (${audio.length})`), audio.length ? h('div', { class: 'list' }, audio.map((a) => h('div', {}, h('div', { class: 'small' }, a.meta?.name || 'Audio', ' ', h('span', { class: 'tiny faint' }, ago(a.created_at))), h('audio', { src: a.url, controls: true, style: { width: '100%' } }))))
-        : h('p', { class: 'muted small' }, 'No audio yet.'), h('a', { class: 'btn sm', href: '#/timeline', style: { marginTop: '8px' } }, 'Open Timeline'))));
+        : h('p', { class: 'muted small' }, 'No audio yet.'), h('a', { class: 'btn sm', href: '#/project/timeline', style: { marginTop: '8px' } }, 'Open Timeline'))));
 }

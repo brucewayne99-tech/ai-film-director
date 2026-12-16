@@ -1,13 +1,11 @@
-import { h, state, api, loadProject, loadDirectors, chip, guard, sheet } from '../core.js';
+import { h, state, api, loadProject, loadDirectors, chip, guard, sheet, pageHead } from '../core.js';
 
 export async function header(title, subtitle, actions = []) {
+  if (state.inWorkspace) return actions.length || subtitle ? h('div', { class: 'row between', style: { marginBottom: '12px' } }, subtitle ? h('div', { class: 'small muted', style: { minWidth: 0 } }, subtitle) : h('span'), h('div', { class: 'row' }, ...actions)) : null;
   const b = await loadProject().catch(() => null);
-  return h('div', { class: 'top' },
-    h('div', { class: 'proj' }, h('div', {}, h('h1', {}, title), subtitle && h('div', { class: 'small muted' }, subtitle))),
-    h('div', { class: 'row' },
-      b ? h('a', { class: 'chip gold', href: '#/projects', title: 'Change project' }, '🎬 ', b.project.title) : h('a', { class: 'chip warn', href: '#/projects' }, 'No project selected'),
-      b?.project.spicy ? chip('Spicy', 'spicy') : null,
-      ...actions));
+  return pageHead(title, subtitle, [
+    b ? h('a', { class: 'chip gold', href: '#/project/plan', title: 'Open project' }, '🎬 ', b.project.title) : h('a', { class: 'chip warn', href: '#/projects' }, 'No project'),
+    b?.project.spicy ? chip('Spicy', 'spicy') : null, ...actions].filter(Boolean));
 }
 
 export function needProject() {

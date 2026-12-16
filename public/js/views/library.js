@@ -1,4 +1,4 @@
-import { h, state, api, toast, guard, field, select, loadProject, loadCatalog, loadDirectors, loadOverrides, priceOf, dl, fmtCost, setBundle, chip, mediaEl, sheet, uploadFile, filePicker, ago, confirmBox } from '../core.js';
+import { h, state, api, toast, guard, verifyChip, priceShort, field, select, loadProject, loadCatalog, loadDirectors, loadOverrides, priceOf, dl, fmtCost, setBundle, chip, mediaEl, sheet, uploadFile, filePicker, ago, confirmBox } from '../core.js';
 import { header } from './common.js';
 import { pickMedia, genPanel, viewFull } from './studio.js';
 
@@ -23,13 +23,17 @@ export async function modelsView() {
   const cat = await loadCatalog();
   const { directors } = await loadDirectors();
   const q = h('input', { placeholder: 'Search models, providers, IDs' });
-  const task = select([['', 'All tasks'], ['language', 'Language / Director'], ...TASKS.map((t) => [t, t])], '');
-  const status = select([['', 'Any status'], ['ready', 'Ready'], ['beta', 'Beta'], ['listed', 'Listed only']], '');
+  const task = select([['', 'All image and video tasks'], ['language', 'Director (language) models'], ...TASKS.map((t) => [t, t])], '');
+  const status = select([['', 'Any status'], ['verified', 'Verified'], ['documented', 'Documented, not tested'], ['experimental', 'Experimental'], ['unavailable', 'Unavailable']], '');
+  const more = h('button', { class: 'btn block', style: { marginTop: '12px' } }, 'Show more');
+  let shown = 12;
+  more.onclick = () => { shown += 12; cards(true); };
   const spicy = h('input', { type: 'checkbox' });
   const grid = h('div', { class: 'grid auto' });
-  const cards = () => {
+  const cards = (keep) => {
+    if (keep !== true) shown = 12;
     const term = q.value.toLowerCase();
-    const langCards = (!task.value || task.value === 'language') && !status.value ? directors.filter((d) => (!spicy.checked || /spicy/i.test(d.label + d.model_id)) && `${d.label} ${d.model_id} ${d.provider}`.toLowerCase().includes(term)).map((d) =>
+    const langCards = task.value === 'language' && !status.value ? directors.filter((d) => (!spicy.checked || /spicy/i.test(d.label + d.model_id)) && `${d.label} ${d.model_id} ${d.provider}`.toLowerCase().includes(term)).map((d) =>
       h('div', { class: 'card' }, h('h3', {}, d.label), h('div', { class: 'mono faint' }, d.model_id),
         h('div', { class: 'row', style: { margin: '6px 0' } }, chip('language'), chip(d.status || 'untested'), d.provider ? chip(d.provider) : null),
         h('dl', { class: 'kv' }, h('dt', {}, 'API'), h('dd', {}, d.protocol === 'anthropic' ? '/v1/messages (Anthropic format)' : '/v1/chat/completions'),
@@ -38,13 +42,17 @@ export async function modelsView() {
           h('dt', {}, 'Context'), h('dd', {}, d.caps?.context ? `${Math.round(d.caps.context / 1000)}K tokens` : 'not stated'),
           h('dt', {}, 'Price'), h('dd', {}, d.price || 'unavailable')),
         d.docs ? h('a', { class: 'tiny', href: d.docs, target: '_blank', rel: 'noopener' }, 'Docs ↗') : null)) : [];
-    const media = cat.models.filter((m) => (!task.value || m.tasks.includes(task.value)) && (!status.value || m.status === status.value) && (!spicy.checked || m.spicy)
+    const media = cat.models.filter((m) => (!task.value || m.tasks.includes(task.value)) && (!status.value || m.verification === status.value) && (!spicy.checked || m.spicy)
       && `${m.name} ${m.id} ${m.provider}`.toLowerCase().includes(term));
-    grid.replaceChildren(...langCards, ...media.map((m) => h('div', { class: 'card' },
-      h('div', { class: 'row between' }, h('h3', { style: { margin: 0 } }, m.name), chip(m.status)),
-      h('div', { class: 'mono faint', style: { margin: '4px 0' } }, m.id),
-      h('div', { class: 'row', style: { marginBottom: '6px' } }, chip(m.provider), m.spicy ? chip('Spicy', 'spicy') : null, chip(m.idSource === 'confirmed' ? 'ID confirmed' : 'ID from docs URL', m.idSource === 'confirmed' ? 'ok' : 'warn')),
-      h('dl', { class: 'kv' },
+    count.textContent = `${media.length} model${media.length === 1 ? '' : 's'} match`;
+    more.classList.toggle('hide', media.length <= shown);
+    if (task.value === 'language') { count.textContent = `${langCards.length} Director models`; more.classList.add('hide'); grid.replaceChildren(...langCards); return; }
+    grid.replaceChildren(...media.slice(0, shown).map((m) => h('div', { class: 'card' },
+      h('div', { class: 'row between nowrap' }, h('h3', { style: { margin: 0, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' } }, m.name), verifyChip(m.verification)),
+      h('div', { class: 'small muted', style: { margin: '4px 0 6px' } }, `${m.provider} · ${m.tasks.join(', ')}`),
+      h('div', { class: 'row', style: { marginBottom: '6px' } }, chip(priceShort(m), 'gold'), m.spicy ? chip('Spicy', 'spicy') : null,
+        m.check?.successes ? chip(`${m.check.successes} ok · ${m.check.failures || 0} failed`, 'ok') : null),
+      h('details', {}, h('summary', {}, 'Capabilities, price and ID'), h('div', { class: 'mono faint', style: { margin: '6px 0' } }, m.id), h('dl', { class: 'kv' },
         h('dt', {}, 'Tasks'), h('dd', {}, m.tasks.join(', ')),
         m.controls?.aspects?.length ? [h('dt', {}, 'Aspect ratios'), h('dd', {}, m.controls.aspects.join(' '))] : null,
         m.controls?.sizes?.length ? [h('dt', {}, 'Sizes'), h('dd', {}, m.controls.sizes.join(' '))] : null,
@@ -58,20 +66,22 @@ export async function modelsView() {
         h('dt', {}, 'Price'), h('dd', {}, m.priceTable?.table ? Object.entries(m.priceTable.table).map(([k, v]) => `${k}: $${v}`).join(' · ') + ` per ${m.priceTable.unit}` : m.priceTable?.amount != null ? `$${m.priceTable.amount}/${m.priceTable.unit}` : '',
           m.price ? h('div', { class: 'tiny faint' }, `Pricing page: $${m.price.listed ?? '?'} list, from $${m.price.from ?? '?'} per ${m.price.unit} (${m.price.date})`) : null,
           !m.priceTable && !m.price ? 'unavailable' : null),
-        h('dt', {}, 'Live test'), h('dd', {}, 'not yet verified with a real request')),
+        h('dt', {}, 'Live test'), h('dd', {}, m.check?.successes ? `succeeded ${m.check.successes}× (last ${ago(m.check.last_success_at)})` : m.check?.failures ? `failed ${m.check.failures}×: ${m.check.last_error || ''}` : 'not yet verified with a real request'))),
       m.notes ? h('div', { class: 'tiny', style: { color: 'var(--warn)', marginTop: '6px' } }, m.notes) : null,
       h('details', { style: { marginTop: '6px' } }, h('summary', {}, 'Prompt guide'), h('div', { class: 'small muted' }, m.playbook)),
       h('div', { class: 'row', style: { marginTop: '8px' } }, h('a', { class: 'btn sm', href: m.docs, target: '_blank', rel: 'noopener' }, 'Docs ↗'),
         h('button', { class: 'btn sm ghost', onclick: () => editPrice(m) }, 'Edit price'),
-        m.status !== 'listed' ? h('a', { class: 'btn sm primary', href: m.tasks.some((t) => t.includes('video')) ? '#/video' : '#/image' }, 'Use') : null))));
+        m.verification !== 'unavailable' ? h('a', { class: 'btn sm primary', href: m.tasks.some((t) => t.includes('video')) ? '#/movie' : '#/picture', onclick: () => sessionStorage.setItem(`afd.model.${m.tasks.some((t) => t.includes('video')) ? 'video' : 'image'}`, m.id) }, 'Use') : null))));
   };
+  const count = h('div', { class: 'tiny muted', style: { marginTop: '8px' } });
   for (const el of [q, task, status, spicy]) el.addEventListener('input', cards);
+  for (const el of [task, status, spicy]) el.addEventListener('change', cards);
   cards();
-  const counts = ['ready', 'beta', 'listed'].map((s) => `${cat.models.filter((m) => m.status === s).length} ${s}`).join(' · ');
+  const counts = ['verified', 'documented', 'experimental', 'unavailable'].map((s) => `${cat.models.filter((m) => m.verification === s).length} ${s}`).join(' · ');
   return h('div', {}, await header('Model Library', `${cat.models.length} image and video models (${counts}) + ${directors.length} Director models`),
-    h('div', { class: 'card', style: { marginBottom: '12px' } }, h('div', { class: 'small muted' }, `Source: ${cat.source} Last synced ${cat.synced}. "Ready" means the request format is documented and built; "Beta" means part of it is undocumented; "Listed" models are visible but cannot generate yet.`),
-      h('div', { class: 'grid g3', style: { marginTop: '10px' } }, q, task, status), h('label', { class: 'toggle spicy', style: { marginTop: '10px' } }, spicy, 'Spicy models only')),
-    grid);
+    h('div', { class: 'card', style: { marginBottom: '12px' } }, h('div', { class: 'small muted' }, `Source: ${cat.source} Last synced ${cat.synced}. Verified: a real generation succeeded in this Studio. Documented: the request format is documented by iCreat, not yet tested here. Experimental: part of the format is undocumented. Unavailable: listed by iCreat but not integrated.`),
+      h('div', { class: 'search', style: { marginTop: '10px' } }, q), h('div', { class: 'grid g2', style: { marginTop: '8px' } }, task, status), h('label', { class: 'toggle spicy', style: { marginTop: '10px' } }, spicy, 'Spicy models only'), count),
+    grid, more);
 }
 
 // ---------- Asset Library ----------
@@ -83,8 +93,8 @@ function useAs(asset) {
     h('img', { src: asset.url, style: { width: '100%', borderRadius: '10px', maxHeight: '40vh', objectFit: 'contain' } }),
     chars.length ? h('div', { class: 'card' }, h('h3', {}, 'As a character reference'), h('div', { class: 'grid g2' }, field('Character', charSel), field('Role', role)),
       h('button', { class: 'btn sm primary', onclick: async (e) => guard(e.target, async () => { await api('POST', `/api/characters/${charSel.value}/refs`, { role: role.value, url: asset.url, media_key: asset.media_key }); toast('Added to the character', 'ok'); }) }, 'Add reference')) : h('p', { class: 'small muted' }, 'Create a character in Character Lab to use images as references.'),
-    h('button', { class: 'btn', onclick: () => { sessionStorage.setItem('afd.firstFrame', asset.url); location.hash = '#/video'; } }, 'As first frame in Video Studio'),
-    h('button', { class: 'btn', onclick: () => { sessionStorage.setItem('afd.firstFrame', asset.url); location.hash = '#/episodes'; toast('Open a clip and choose this image as its first frame'); } }, 'For an episode clip')));
+    h('button', { class: 'btn', onclick: () => { sessionStorage.setItem('afd.firstFrame', asset.url); location.hash = '#/movie'; } }, 'As first frame in Video Studio'),
+    h('button', { class: 'btn', onclick: () => { sessionStorage.setItem('afd.firstFrame', asset.url); location.hash = '#/project/episodes'; toast('Open a clip and choose this image as its first frame'); } }, 'For an episode clip')));
 }
 
 export async function assetsView() {
@@ -181,21 +191,34 @@ async function editCharacter(c, rerender) {
   draw(c);
 }
 
-export async function charactersView({ rerender }) {
-  const { characters } = await api('GET', '/api/characters');
-  state.characters = characters;
+export async function charactersView({ rerender, projectOnly }) {
+  const { characters: all } = await api('GET', '/api/characters');
+  state.characters = all;
   const b = await loadProject().catch(() => null);
+  const characters = projectOnly && b ? all.filter((c) => c.projects.includes(b.project.id)) : all;
+  const q = h('input', { type: 'search', placeholder: 'Search characters' });
   const card = (c) => {
     const face = c.refs.find((r) => r.role === 'face' && r.approved) || c.refs.find((r) => r.role === 'face') || c.refs[0];
-    return h('div', { class: 'card', style: { cursor: 'pointer' }, onclick: () => editCharacter(c, rerender) },
-      face ? h('img', { src: face.url, style: { width: '100%', aspectRatio: '1', objectFit: 'cover', borderRadius: '10px' } }) : h('div', { class: 'placeholder', style: { '--ar': '1/1' } }, 'No reference yet'),
-      h('div', { class: 'row between', style: { marginTop: '8px' } }, h('b', {}, c.name), c.locked ? chip('🔒 identity', 'gold') : null),
-      h('div', { class: 'tiny muted' }, `${c.refs.length} references · v${c.version} · ${c.projects.length} project(s)`),
-      b && c.projects.includes(b.project.id) ? chip('in this project', 'ok') : null);
+    const approved = c.refs.filter((r) => r.approved).length;
+    return h('button', { type: 'button', class: 'mcard', 'data-name': c.name.toLowerCase(), onclick: () => editCharacter(c, rerender) },
+      h('div', { class: 'thumb' }, face ? h('img', { src: face.url, loading: 'lazy', alt: '' }) : h('div', { class: 'placeholder', style: { height: '100%', borderRadius: 0 } }, 'No reference yet'),
+        c.locked ? h('span', { class: 'chip state gold', style: { background: 'rgba(0,0,0,.7)' } }, '🔒 identity') : null),
+      h('div', { class: 'meta' }, h('div', { class: 't' }, h('b', {}, c.name)),
+        h('div', { class: 's' }, `${c.refs.length} refs · ${approved} approved · v${c.version}`),
+        h('div', { class: 's' }, b && c.projects.includes(b.project.id) ? 'In this project' : `${c.projects.length} project(s)`)));
   };
-  return h('div', {}, await header('Character Lab', 'Identity references, outfits and continuity across projects', [h('button', { class: 'btn sm primary', onclick: () => editCharacter(null, rerender) }, '+ New character')]),
-    characters.length ? h('div', { class: 'board' }, characters.map(card)) : h('div', { class: 'empty' }, h('b', {}, 'No characters yet'), 'Create one and upload face photos, or let the Director create characters from your story.'));
+  const grid = h('div', { class: 'mgrid' }, characters.map(card));
+  q.addEventListener('input', () => { const t = q.value.toLowerCase(); grid.querySelectorAll('.mcard').forEach((el) => el.classList.toggle('hide', !el.dataset.name.includes(t))); });
+  const add = h('button', { class: 'btn sm primary', onclick: () => editCharacter(null, rerender) }, '+ New character');
+  const head = projectOnly
+    ? h('div', { class: 'row between', style: { marginBottom: '12px' } }, h('div', { class: 'small muted' }, 'Characters linked to this project. The Director and every generation use their approved references.'), h('div', { class: 'row' }, h('a', { class: 'btn sm', href: '#/characters' }, 'All characters'), add))
+    : await header('Character Maker', 'Build consistent characters: identity, references, outfits and versions', [add]);
+  return h('div', {}, head,
+    characters.length > 8 ? h('div', { class: 'search', style: { marginBottom: '12px' } }, q) : null,
+    characters.length ? grid : h('div', { class: 'empty' }, h('b', {}, projectOnly ? 'No characters in this project yet' : 'No characters yet'),
+      projectOnly ? 'Open a character in Character Maker and add it to this project, or let the Director cast the film.' : 'Create one step by step: describe the identity, add a face photo, then fill the other views.', h('div', {}, h('button', { class: 'btn primary', onclick: () => editCharacter(null, rerender) }, '+ New character'))));
 }
+export const characterMakerView = (ctx) => charactersView(ctx);
 
 // ---------- Settings ----------
 export async function settingsView({ rerender }) {
@@ -233,8 +256,22 @@ export async function settingsView({ rerender }) {
     h('div', { class: 'row' },
       h('button', { class: 'btn sm', onclick: (e) => guard(e.target, async () => { const r = await api('POST', '/api/directors/test', { model_id: d.model_id }); toast(r.report.reachable ? `Reachable · tools ${capTxt(r.report.tools)} · JSON ${capTxt(r.report.json)}` : `Not reachable: ${r.report.errors.basic}`, r.report.reachable ? 'ok' : 'err'); rerender(); }) }, 'Test (a few tokens)'),
       h('button', { class: 'btn sm ghost', onclick: () => editDirector(d) }, 'Edit'),
-      h('button', { class: 'btn sm ghost danger', onclick: async () => { if (!confirmBox(`Hide ${d.label}?`)) return; await api('POST', '/api/directors/hide', { model_id: d.model_id }); rerender(); } }, 'Hide'))));
+      h('button', { class: 'btn sm ghost danger', onclick: async () => { if (!(await confirmBox(`Hide ${d.label}?`))) return; await api('POST', '/api/directors/hide', { model_id: d.model_id }); rerender(); } }, 'Hide'))));
   const discoverOut = h('div', { class: 'small muted' });
+  const dirSearch = h('input', { type: 'search', placeholder: 'Search Directors' });
+  const dirList = h('div', { class: 'list' });
+  const dirMore = h('button', { class: 'btn sm block', style: { marginTop: '8px' } }, 'Show more');
+  let dirShown = 10;
+  const drawDirs = () => {
+    const t = dirSearch.value.toLowerCase();
+    const match = rows.filter((r, i) => `${directors[i].label} ${directors[i].model_id} ${directors[i].provider}`.toLowerCase().includes(t));
+    dirList.replaceChildren(...match.slice(0, dirShown));
+    dirMore.classList.toggle('hide', match.length <= dirShown);
+    dirMore.textContent = `Show more (${match.length - dirShown} left)`;
+  };
+  dirSearch.addEventListener('input', () => { dirShown = 10; drawDirs(); });
+  dirMore.onclick = () => { dirShown += 10; drawDirs(); };
+  drawDirs();
   return h('div', {}, await header('Settings', 'AI Directors, storage and session'),
     h('div', { class: 'split' },
       h('div', { class: 'stack' },
@@ -250,7 +287,8 @@ export async function settingsView({ rerender }) {
             discoverOut.replaceChildren(r.note, r.ids.length ? h('div', { class: 'mono', style: { marginTop: '6px' } }, r.ids.join('\n')) : '');
           }) }, 'Try discovery'), discoverOut)),
       h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h2', { style: { margin: 0 } }, 'AI Directors'), h('button', { class: 'btn sm primary', onclick: () => editDirector(null) }, '+ Add model')),
-        h('a', { class: 'btn sm', href: '#/instructions', style: { marginBottom: '8px' } }, '✎ Edit Director instructions'),
+        h('a', { class: 'btn sm', href: '#/settings/instructions', style: { marginBottom: '8px' } }, '✎ Edit Director instructions'),
         h('p', { class: 'small muted' }, 'Each project chooses its own Director. Capabilities start unknown; "Test" measures tool calling and JSON output with tiny requests. Directors with tool calling get structured actions through tools, JSON-mode models through response_format, and others through validated text.'),
-        h('div', { class: 'list' }, rows))));
+        directors.length > 10 ? h('div', { class: 'search', style: { margin: '8px 0' } }, dirSearch) : null,
+        dirList, dirMore)));
 }
