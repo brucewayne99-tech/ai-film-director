@@ -1,0 +1,187 @@
+import { h, state, api, toast, guard, field, select, loadProject, loadCatalog, setBundle, chip, uid, watchJob, uploadFile, filePicker, mediaEl, sheet, fmtCost, ago } from '../core.js';
+import { header } from './common.js';
+
+const isVideoModel = (m) => m.tasks.some((t) => t.includes('video'));
+export const REF_ROLES = ['face', 'front', 'three_quarter', 'profile_left', 'profile_right', 'full_body', 'back', 'outfit', 'style', 'composition', 'background', 'keyframe'];
+
+// Lets the user choose media from the project, the character library, or a new upload.
+export async function pickMedia({ kinds = ['image', 'frame'], title = 'Choose media' } = {}) {
+  const b = await loadProject().catch(() => null);
+  const chars = state.characters || (state.characters = (await api('GET', '/api/characters')).characters);
+  return new Promise((resolve) => {
+    let close;
+    const done = (v) => { close(); resolve(v); };
+    const assets = (b?.assets || []).filter((a) => kinds.includes(a.kind));
+    const refs = chars.flatMap((c) => c.refs.map((r) => ({ url: r.url, role: r.role, label: `${c.name} · ${r.role}` })));
+    const tile = (url, label, value) => h('button', { class: 'card', style: { padding: '6px', textAlign: 'left' }, onclick: () => done(value) },
+      /\.(mp4|webm)/.test(url) ? h('video', { src: url, muted: true, playsinline: true, style: { width: '100%', borderRadius: '8px' } }) : h('img', { src: url, style: { width: '100%', borderRadius: '8px', aspectRatio: '1', objectFit: 'cover' } }),
+      h('div', { class: 'tiny muted' }, label));
+    close = sheet(title, h('div', { class: 'stack' },
+      filePicker(kinds.includes('video') ? 'image/*,video/mp4,video/webm' : 'image/*', async (f) => {
+        try { const up = await uploadFile(f); done({ url: up.url, media_key: up.key, uploaded: true }); } catch (e) { toast(e.message, 'err'); }
+      }, '⬆ Upload from phone'),
+      refs.length ? h('div', {}, h('h3', {}, 'Character references'), h('div', { class: 'grid thumbs' }, refs.map((r) => tile(r.url, r.label, { url: r.url, role: r.role })))) : null,
+      assets.length ? h('div', {}, h('h3', {}, 'Project media'), h('div', { class: 'grid thumbs' }, assets.map((a) => tile(a.url, `${a.kind} · ${a.model_id || 'upload'}`, { url: a.url, assetId: a.id })))) : null,
+      !refs.length && !assets.length ? h('p', { class: 'muted small' }, 'Nothing saved yet. Upload an image.') : null), { onClose: () => resolve(null) });
+  });
+}
+
+function compare(assets) {
+  sheet('Compare', h('div', { class: 'grid g2' }, assets.map((a) => h('div', {}, mediaEl(a), h('div', { class: 'tiny muted', style: { marginTop: '6px' } }, a.model_id || ''), h('div', { class: 'tiny faint', style: { whiteSpace: 'pre-wrap' } }, (a.prompt || '').slice(0, 300))))));
+}
+
+export function resultTile(asset, { bundle, shot, aspect, onChange, selectable } = {}) {
+  const proj = bundle?.project;
+  const actions = h('div', { class: 'row', style: { marginTop: '6px' } },
+    h('a', { class: 'btn sm', href: asset.url, download: '', target: '_blank', rel: 'noopener' }, '⬇'),
+    proj && asset.project_id ? h('button', { class: 'btn sm', onclick: async () => { onChange?.(setBundle(await api('PATCH', `/api/projects/${proj.id}/assets/${asset.id}`, { approved: !asset.approved }))); } }, asset.approved ? 'Unapprove' : '✓ Approve') : null,
+    shot ? h('button', { class: 'btn sm', onclick: async () => {
+      const col = asset.kind === 'video' ? 'video_asset' : 'keyframe_asset';
+      onChange?.(setBundle(await api('PATCH', `/api/projects/${proj.id}/shots/${shot.id}`, { [col]: asset.id })));
+      toast(`Set as ${asset.kind === 'video' ? 'shot video' : 'keyframe'}`, 'ok');
+    } }, asset.kind === 'video' ? 'Use for shot' : 'Use as keyframe') : null,
+    selectable ? h('label', { class: 'row tiny' }, h('input', { type: 'checkbox', 'data-cmp': asset.id }), 'compare') : null);
+  return h('div', {}, mediaEl(asset, aspect), h('div', { class: 'tiny faint', style: { marginTop: '4px' } }, `${asset.model_id || 'upload'} · ${ago(asset.created_at)}`), actions);
+}
+
+// Shared generation panel for Image Studio, Video Studio and the shot editor.
+export async function genPanel({ kind, shot = null, prompt = '', modelId = null, onChange, firstFrameUrl = null, initialRefs = [] }) {
+  const cat = await loadCatalog();
+  const b = await loadProject().catch(() => null);
+  const models = cat.models.filter((m) => isVideoModel(m) === (kind === 'video'));
+  const usable = models.filter((m) => m.status !== 'listed');
+  const listed = models.filter((m) => m.status === 'listed');
+  const spicyOnly = h('input', { type: 'checkbox' });
+  const modelSel = h('select');
+  const fillModels = () => {
+    const keep = modelSel.value || modelId;
+    const f = (list) => list.filter((m) => !spicyOnly.checked || m.spicy);
+    modelSel.replaceChildren(
+      h('optgroup', { label: 'Ready to generate' }, f(usable).map((m) => h('option', { value: m.id, selected: m.id === keep }, `${m.name}${m.status === 'beta' ? ' (beta)' : ''}`))),
+      h('optgroup', { label: 'In catalog, not integrated yet' }, f(listed).map((m) => h('option', { value: m.id, disabled: true }, m.name))));
+    if (!modelSel.value && f(usable)[0]) modelSel.value = f(usable)[0].id;
+  };
+  fillModels();
+  spicyOnly.onchange = () => { fillModels(); renderControls(); };
+
+  const promptBox = h('textarea', { style: { minHeight: '140px' }, placeholder: kind === 'video' ? 'Describe motion, camera and sound. Sent exactly as written.' : 'Describe the image. Sent exactly as written.' }, prompt);
+  const controlsBox = h('div');
+  const info = h('div');
+  const refs = [...initialRefs];
+  let firstFrame = firstFrameUrl, lastFrame = null;
+  const refsBox = h('div');
+  const results = h('div', { class: 'grid thumbs', style: { marginTop: '12px' } });
+  const status = h('div', { class: 'small muted' });
+  let ctl = {};
+
+  const drawRefs = (c) => {
+    if (!c.maxRefs && !c.firstFrame) { refsBox.replaceChildren(); return; }
+    const frameRow = (label, get, set) => h('div', { class: 'row', style: { marginBottom: '8px' } }, h('span', { class: 'small', style: { minWidth: '90px' } }, label),
+      get() ? h('img', { src: get(), style: { width: '54px', height: '54px', objectFit: 'cover', borderRadius: '8px' } }) : h('span', { class: 'tiny faint' }, 'none'),
+      h('button', { class: 'btn sm', onclick: async () => { const m = await pickMedia({ title: label }); if (m) { set(m.url); drawRefs(c); } } }, 'Choose'),
+      get() ? h('button', { class: 'btn sm ghost', onclick: () => { set(null); drawRefs(c); } }, '✕') : null);
+    refsBox.replaceChildren(h('div', { class: 'card', style: { background: 'var(--bg2)' } },
+      c.firstFrame ? frameRow('First frame', () => firstFrame, (v) => { firstFrame = v; }) : null,
+      c.lastFrame ? frameRow('Last frame', () => lastFrame, (v) => { lastFrame = v; }) : null,
+      c.maxRefs ? h('div', {},
+        h('div', { class: 'row between' }, h('span', { class: 'small' }, `Reference images (${refs.length}/${c.maxRefs})`),
+          h('button', { class: 'btn sm', disabled: refs.length >= c.maxRefs, onclick: async () => { const m = await pickMedia({ title: 'Add reference' }); if (m) { refs.push({ url: m.url, role: m.role || 'face' }); drawRefs(c); } } }, '+ Add')),
+        h('div', { class: 'tiny faint', style: { margin: '4px 0 8px' } }, 'Identity references (face, front, profiles) go first. Say in your prompt what each image controls.'),
+        h('div', { class: 'grid thumbs' }, refs.map((r, i) => h('div', {}, h('img', { src: r.url, style: { width: '100%', aspectRatio: '1', objectFit: 'cover', borderRadius: '8px' } }),
+          select(REF_ROLES, r.role, { onchange: (e) => { r.role = e.target.value; } }),
+          h('button', { class: 'btn sm ghost block', onclick: () => { refs.splice(i, 1); drawRefs(c); } }, 'Remove'))))) : null));
+  };
+
+  const renderControls = () => {
+    const m = cat.models.find((x) => x.id === modelSel.value);
+    if (!m) { controlsBox.replaceChildren(h('p', { class: 'muted small' }, 'No integrated model matches.')); info.replaceChildren(); return; }
+    const c = m.controls || {};
+    const asp = b?.project.aspect;
+    ctl = {
+      aspect: c.aspects?.length ? select(c.aspects, c.aspects.includes(asp) ? asp : c.aspects[0]) : null,
+      size: c.sizes?.length ? select(c.sizes, c.sizes[0]) : null,
+      quality: c.qualities?.length ? select(c.qualities, c.qualities[0]) : null,
+      resolution: c.resolutions?.length ? select(c.resolutions, c.resolutions.at(-1)) : null,
+      duration: c.duration ? h('input', { type: 'number', min: c.duration.min, max: c.duration.max, value: Math.min(c.duration.max, Math.max(c.duration.min, shot?.data.seconds || 5)) }) : null,
+      auto: c.duration?.allowAuto ? h('input', { type: 'checkbox' }) : null,
+      audio: c.audio ? h('input', { type: 'checkbox', checked: true }) : null,
+      negative: c.negative ? h('input', { placeholder: 'e.g. extra fingers, flicker, warped face' }) : null,
+      count: kind === 'image' ? select(['1', '2', '3', '4'], '1') : null,
+    };
+    controlsBox.replaceChildren(h('div', { class: 'grid g2' },
+      ctl.aspect && field('Aspect ratio', ctl.aspect), ctl.size && field('Size', ctl.size), ctl.quality && field('Quality', ctl.quality),
+      ctl.resolution && field('Resolution', ctl.resolution),
+      ctl.duration && field(`Duration (${c.duration.min}–${c.duration.max} s)`, ctl.duration),
+      ctl.count && field('Number of images', ctl.count, 'Each image is a separate paid request.')),
+    ctl.auto ? h('label', { class: 'toggle', style: { marginBottom: '10px' } }, ctl.auto, 'Let the model choose the duration') : null,
+    ctl.audio ? h('label', { class: 'toggle', style: { marginBottom: '10px' } }, ctl.audio, 'Generate native audio') : null,
+    ctl.negative && field('Negative prompt', ctl.negative));
+    info.replaceChildren(h('div', { class: 'row', style: { margin: '8px 0' } }, chip(m.status), m.spicy ? chip('Spicy', 'spicy') : null, chip(m.idSource === 'confirmed' ? 'ID confirmed' : 'ID from docs URL', m.idSource === 'confirmed' ? 'ok' : 'warn'),
+      h('span', { class: 'chip' }, `Price: ${m.pricing || 'unavailable'}`), h('a', { class: 'chip', href: m.docs, target: '_blank', rel: 'noopener' }, 'Docs ↗')),
+    m.notes ? h('div', { class: 'tiny', style: { color: 'var(--warn)' } }, m.notes) : null,
+    h('details', {}, h('summary', {}, 'Prompt guide for this model (not added to your prompt)'), h('div', { class: 'small muted', style: { marginTop: '6px' } }, m.playbook)));
+    drawRefs(c);
+  };
+  modelSel.onchange = renderControls;
+  renderControls();
+
+  const showJob = (job) => {
+    const tile = h('div', { class: 'card', style: { padding: '8px' } }, h('div', { class: 'row' }, h('span', { class: 'spin' }), h('span', { class: 'tiny' }, `${job.status} · ${job.id.slice(-6)}`)));
+    results.prepend(tile);
+    watchJob(job, async (done) => {
+      if (done?.status !== 'completed') { tile.replaceChildren(h('div', { class: 'tiny', style: { color: 'var(--err)' } }, `${done?.status}: ${done?.error || 'no details'}`)); return; }
+      const nb = await loadProject(true).catch(() => null);
+      const ids = JSON.parse(done.result || '{}').assetIds || [];
+      const assets = nb ? nb.assets.filter((a) => ids.includes(a.id)) : [];
+      if (!assets.length) {
+        const urls = JSON.parse(done.result || '{}').urls || [];
+        tile.replaceChildren(...urls.map((url) => resultTile({ url, kind, model_id: done.model_id })));
+      } else tile.replaceChildren(...assets.map((a) => resultTile(a, { bundle: nb, shot, aspect: nb.project.aspect, onChange })));
+      onChange?.(nb);
+    });
+    if (job.status === 'failed' || job.status === 'unknown') tile.replaceChildren(h('div', { class: 'tiny', style: { color: job.status === 'failed' ? 'var(--err)' : 'var(--warn)' } },
+      job.status === 'unknown' ? 'The request may or may not have reached iCreat. It was not resent, to avoid paying twice. Check your iCreat console before retrying.' : `Failed: ${job.error}`));
+  };
+
+  const go = h('button', { class: 'btn primary block' }, kind === 'video' ? 'Generate video' : 'Generate image');
+  go.onclick = () => guard(go, async () => {
+    const m = cat.models.find((x) => x.id === modelSel.value);
+    if (!m) throw new Error('Choose a model');
+    const input = {
+      prompt: promptBox.value, aspect: ctl.aspect?.value, size: ctl.size?.value, quality: ctl.quality?.value, resolution: ctl.resolution?.value,
+      duration: ctl.auto?.checked ? -1 : Number(ctl.duration?.value), audio: ctl.audio ? ctl.audio.checked : undefined, negative: ctl.negative?.value,
+      references: refs.map((r) => ({ url: r.url, role: r.role })), firstFrame, lastFrame,
+    };
+    const n = Number(ctl.count?.value || 1);
+    status.textContent = '';
+    for (let i = 0; i < n; i++) {
+      const r = await api('POST', '/api/jobs', { idemKey: uid(), model_id: m.id, input, project_id: b?.project.id, shot_id: shot?.id });
+      showJob(r.job);
+    }
+    status.textContent = 'Submitted. You can leave this page: the server keeps checking every 5 minutes.';
+  });
+
+  return h('div', { class: 'stack' },
+    h('label', { class: 'toggle spicy' }, spicyOnly, h('span', {}, h('b', {}, 'Spicy Mode'), h('div', { class: 'tiny muted' }, 'Shows only Spicy model variants. Your prompt is never changed.'))),
+    field('Model', modelSel), info, field('Prompt', promptBox), controlsBox, refsBox, go, status, results);
+}
+
+async function studioView(kind) {
+  const b = await loadProject().catch(() => null);
+  const panel = await genPanel({ kind, onChange: () => {} });
+  const history = (b?.assets || []).filter((a) => a.kind === kind);
+  const cmpBtn = h('button', { class: 'btn sm', onclick: () => {
+    const ids = [...document.querySelectorAll('[data-cmp]:checked')].map((x) => x.dataset.cmp);
+    if (ids.length < 2) return toast('Tick two or more results to compare');
+    compare(history.filter((a) => ids.includes(a.id)));
+  } }, 'Compare selected');
+  return h('div', {}, await header(kind === 'video' ? 'Video Studio' : 'Image Studio', kind === 'video' ? 'Text, image and reference to video with model-specific controls' : 'Text-to-image, editing and multi-reference generation'),
+    h('div', { class: 'split' }, h('div', { class: 'card' }, panel),
+      h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h2', { style: { margin: 0 } }, b ? `History · ${b.project.title}` : 'History'), history.length > 1 ? cmpBtn : null),
+        history.length ? h('div', { class: 'grid thumbs', style: { marginTop: '10px' } }, history.map((a) => resultTile(a, { bundle: b, aspect: b.project.aspect, selectable: true, onChange: () => window.dispatchEvent(new Event('afd:refresh')) })))
+          : h('p', { class: 'muted small' }, b ? 'No results in this project yet.' : 'Open a project to keep a history of results.'))));
+}
+
+export const imageStudioView = () => studioView('image');
+export const videoStudioView = () => studioView('video');
+export { fmtCost };
