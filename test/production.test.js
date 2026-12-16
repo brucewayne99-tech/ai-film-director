@@ -82,7 +82,10 @@ test('Expired provider links and non-media responses are not marked successful',
   const r = await api('POST', '/api/jobs', { project_id: pid, model_id: 'aliyun/wan2-7/text-to-video', input: videoInput });
   const res = await api('POST', `/api/jobs/${r.data.job.id}/refresh`, {});
   assert.equal(res.data.job.status, 'store_failed');
-  assert.match(res.data.job.error, /no longer available/);
+  assert.match(res.data.job.error, /HTTP 403/);
+  assert.match(res.data.job.error, /<html>expired<\/html>/, 'the provider message is shown unaltered');
+  assert.match(res.data.job.error, /cdn\.example\.com/);
+  assert.match(res.data.job.error, /No new generation was submitted/);
 });
 
 test('Concurrent refreshes store the result once', async (t) => {

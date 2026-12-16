@@ -1,4 +1,4 @@
-import { h, state, api, loadProject, loadDirectors, chip } from '../core.js';
+import { h, state, api, loadProject, loadDirectors, chip, guard, sheet } from '../core.js';
 
 export async function header(title, subtitle, actions = []) {
   const b = await loadProject().catch(() => null);
@@ -34,3 +34,23 @@ export async function directorLabel(modelId) {
 export const shotTitle = (s, i) => `${s.data.id || `Shot ${i + 1}`}${s.data.seconds ? ` · ${s.data.seconds}s` : ''}`;
 export const assetById = (b, id) => b?.assets.find((a) => a.id === id) || null;
 export { api };
+
+// Free storage diagnosis for a job whose file could not be saved. Never submits a generation.
+export function diagnoseButton(jobId, after) {
+  const btn = h('button', { class: 'btn sm' }, 'Diagnose');
+  btn.onclick = () => guard(btn, async () => {
+    const { report, job } = await api('POST', `/api/jobs/${jobId}/diagnose`, {});
+    const rows = report.attempts.map((a) => h('div', { class: 'card', style: { padding: '8px', marginBottom: '6px' } },
+      h('div', { class: 'row between' }, h('b', { class: 'small' }, `Output ${a.output} · ${a.link} · ${a.variant}`), chip(a.status ? `HTTP ${a.status}` : 'no answer', a.status >= 200 && a.status < 300 ? 'ok' : 'err')),
+      h('div', { class: 'tiny muted' }, `Host ${a.final_host || a.host}${a.location ? ` → redirects to ${a.location}` : ''} · ${a.content_type || 'no content type'} · ${a.ms} ms`),
+      a.link_expires_at ? h('div', { class: 'tiny muted' }, `Link expiry inside the URL: ${new Date(a.link_expires_at).toLocaleString()}`) : null,
+      a.body_snippet || a.error ? h('div', { class: 'tiny mono', style: { wordBreak: 'break-word' } }, a.body_snippet || a.error) : null));
+    sheet('Download diagnosis', h('div', {},
+      h('p', { class: 'small' }, report.summary),
+      h('p', { class: 'tiny muted' }, `Task ${report.taskId} · iCreat status ${report.providerStatus ?? 'unknown'} · No generation was submitted and nothing was charged.`),
+      rows,
+      h('details', {}, h('summary', { class: 'small' }, 'Raw iCreat result'), h('pre', { class: 'tiny mono', style: { whiteSpace: 'pre-wrap', wordBreak: 'break-all' } }, JSON.stringify(report.rawResult, null, 2)))));
+    after?.(job);
+  });
+  return btn;
+}

@@ -1,5 +1,5 @@
 import { h, state, api, toast, guard, field, select, selectCustom, loadProject, loadCatalog, loadDirectors, loadOverrides, estimate, dl, setBundle, chip, uid, watchJob, uploadFile, filePicker, mediaEl, sheet, fmtCost, ago, PENDING } from '../core.js';
-import { header } from './common.js';
+import { header, diagnoseButton } from './common.js';
 
 const isVideoModel = (m) => m.tasks.some((t) => t.includes('video'));
 export const REF_ROLES = ['face', 'front', 'three_quarter', 'profile_left', 'profile_right', 'full_body', 'back', 'outfit', 'style', 'composition', 'background', 'keyframe'];
@@ -237,7 +237,7 @@ export async function genPanel({ kind, shot = null, prompt = '', modelId = null,
 function storeFailed(tile, job, again) {
   const retry = h('button', { class: 'btn sm' }, 'Retry download');
   retry.onclick = () => guard(retry, async () => { const r = await api('POST', `/api/jobs/${job.id}/store`, {}); again(r.job); });
-  tile.replaceChildren(h('div', { class: 'tiny', style: { color: 'var(--warn)' } }, `Generated, but not saved yet: ${job.error}`), retry);
+  tile.replaceChildren(h('div', { class: 'tiny', style: { color: 'var(--warn)' } }, `Generated, but not saved yet: ${job.error}`), h('div', { class: 'row' }, retry, diagnoseButton(job.id)));
 }
 
 async function studioView(kind) {

@@ -1,5 +1,5 @@
 import { h, state, api, toast, guard, field, select, selectCustom, loadProject, loadCatalog, loadOverrides, estimate, dl, chip, uid, watchJob, uploadFile, sheet, ago, fmtCost, PENDING, confirmBox } from '../core.js';
-import { header, needProject } from './common.js';
+import { header, needProject, diagnoseButton } from './common.js';
 import { pickMedia, viewFull } from './studio.js';
 import { render } from './timeline.js';
 
@@ -74,7 +74,8 @@ function clipCard(clip, i, ctx) {
   const jobLine = lastJob && lastJob.status !== 'completed' ? h('div', { class: 'row', style: { margin: '6px 0' } }, chip(lastJob.status.replace('_', ' ')),
     PENDING.includes(lastJob.status) ? h('span', { class: 'spin' }) : null,
     lastJob.error ? h('span', { class: 'tiny', style: { color: 'var(--warn)' } }, lastJob.error.slice(0, 160)) : null,
-    lastJob.status === 'store_failed' ? h('button', { class: 'btn sm', onclick: (e) => guard(e.target, async () => { await api('POST', `/api/jobs/${lastJob.id}/store`, {}); reload(); }) }, 'Retry download') : null) : null;
+    lastJob.status === 'store_failed' ? h('button', { class: 'btn sm', onclick: (e) => guard(e.target, async () => { await api('POST', `/api/jobs/${lastJob.id}/store`, {}); reload(); }) }, 'Retry download') : null,
+    lastJob.status === 'store_failed' ? diagnoseButton(lastJob.id) : null) : null;
   if (lastJob && PENDING.includes(lastJob.status)) watchJob(lastJob, reload);
   return h('div', { class: 'card', style: { padding: '10px' } },
     h('div', { class: 'row between' }, h('b', {}, `Clip ${i + 1}`), h('div', { class: 'row' },

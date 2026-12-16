@@ -1,12 +1,12 @@
 import { HttpError, json, readJson, bad, str } from './lib/http.js';
-import { ensureSchema, all, first } from './lib/db.js';
+import { ensureSchema, all, first, schemaVersion } from './lib/db.js';
 import { login, requireAuth } from './lib/auth.js';
 import { allModels, SYNCED } from './catalog/models.js';
 import { controlsFor } from './catalog/adapters.js';
 import { loadProject } from './lib/store.js';
 import * as P from './routes/projects.js';
 import * as D from './routes/directors.js';
-import { createJob, refreshJob, pollActiveJobs, retryStore } from './routes/jobs.js';
+import { createJob, refreshJob, pollActiveJobs, retryStore, diagnoseJob, jobAttempts, attachTask } from './routes/jobs.js';
 import * as E from './routes/episodes.js';
 import * as M from './routes/money.js';
 import * as S from './routes/studio.js';
@@ -25,7 +25,7 @@ const needDb = (env) => { if (!env.DB) throw bad('Database (D1 binding DB) is no
 const project = async (db, id) => { const p = await loadProject(db, id); if (!p) throw bad('Project not found', 404); return p; };
 
 route('GET', '/api/health', async ({ env }) => ({
-  ok: true, service: 'AI Film Director Studio', version: 'studio-v2.1',
+  ok: true, service: 'AI Film Director Studio', version: 'studio-v2.2', schema: schemaVersion(),
   secrets: Boolean(env.ICREAT_API_KEY && env.APP_PASSWORD), database: Boolean(env.DB), media: Boolean(env.MEDIA),
 }), { open: true });
 route('POST', '/api/login', async ({ env, request, body }) => ({ token: await login(request, env, env.DB, body.password) }), { open: true });
@@ -102,6 +102,22 @@ route('POST', '/api/jobs/:id/store', async ({ env, p }) => {
   const job = await first(needDb(env), 'SELECT * FROM jobs WHERE id = ?', p.id);
   if (!job) throw bad('Job not found', 404);
   return { job: await retryStore(env, env.DB, job) };
+});
+// Free: re-reads the task result and tests every file link. Never submits a generation.
+route('POST', '/api/jobs/:id/diagnose', async ({ env, p }) => {
+  const job = await first(needDb(env), 'SELECT * FROM jobs WHERE id = ?', p.id);
+  if (!job) throw bad('Job not found', 404);
+  return { report: await diagnoseJob(env, env.DB, job), job: await first(env.DB, 'SELECT * FROM jobs WHERE id = ?', p.id) };
+});
+route('GET', '/api/jobs/:id', async ({ env, p }) => {
+  const job = await first(needDb(env), 'SELECT * FROM jobs WHERE id = ?', p.id);
+  if (!job) throw bad('Job not found', 404);
+  return { job, attempts: await jobAttempts(env.DB, p.id), outputs: await all(env.DB, 'SELECT * FROM job_outputs WHERE job_id = ? ORDER BY output_index', p.id) };
+});
+route('POST', '/api/jobs/:id/attach-task', async ({ env, p, body }) => {
+  const job = await first(needDb(env), 'SELECT * FROM jobs WHERE id = ?', p.id);
+  if (!job) throw bad('Job not found', 404);
+  return { job: await attachTask(env.DB, job, body.task_id) };
 });
 
 // Studio modes and Director prompt help (AI Director mode only)
