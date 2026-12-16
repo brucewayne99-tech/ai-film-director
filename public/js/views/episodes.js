@@ -208,7 +208,7 @@ function clipPanel(clip, i, ctx) {
           t.id === clip.current_asset ? chip('in use', 'gold') : h('button', { class: 'btn sm block', onclick: async () => { await patch({ current_asset: t.id }); reload(); } }, 'Use'))))) : null),
       h('div', {},
         locked ? h('div', { class: 'card flat small', style: { marginBottom: '10px', borderColor: '#22543a' } }, '🔒 Approved and locked. Its take is used in the episode and continuity. Unapprove to change it.') : null,
-        h('div', { class: 'grid g2 stack-sm' }, field('Title', title), field('Scene', scene)),
+        h('div', { class: 'grid g2 mobile-1' }, field('Title', title), field('Scene', scene)),
         field('Continuity', continuity, i === 0 ? 'The first clip starts the episode.' : clip.continuity === 'continuous' ? 'Starts from the last frame of the previous clip when the model accepts a first frame.' : 'Does not inherit the previous clip\'s last frame.'),
         field('Characters', charChips, 'Their approved references are sent first, identity before outfit.'),
         field('Prompt', prompt), field('Video model', modelSel), settingsBox,
@@ -236,7 +236,7 @@ function sceneSheet(eid, sc, reload) {
     close(); reload();
   });
   close = sheet(sc ? `Scene: ${sc.title || 'untitled'}` : 'New scene', h('div', {},
-    field('Title', title), h('div', { class: 'grid g2 stack-sm' }, field('Location', location), field('Time of day', time)), field('What happens', summary),
+    field('Title', title), h('div', { class: 'grid g2 mobile-1' }, field('Location', location), field('Time of day', time)), field('What happens', summary),
     h('div', { class: 'row' }, save, sc ? h('button', { class: 'btn ghost danger', onclick: async () => { if (!(await confirmBox('Delete this scene? Its clips stay, without a scene.', { danger: true, ok: 'Delete' }))) return; await api('DELETE', `/api/episodes/${eid}/scenes/${sc.id}`); close(); reload(); } }, 'Delete') : null)));
 }
 

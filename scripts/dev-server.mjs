@@ -60,7 +60,9 @@ const env = {
   ASSETS: { fetch: async (req) => {
     let path = new URL(req.url).pathname;
     if (path === '/') path = '/index.html';
-    try { return new Response(await readFile(join('public', path)), { headers: { 'content-type': types[extname(path)] || 'application/octet-stream' } }); }
+    // Same security headers as production (public/_headers applies to every static file).
+    const extra = Object.fromEntries((await readFile('public/_headers', 'utf8').catch(() => '')).split('\n').filter((l) => /^\s+[\w-]+:/.test(l)).map((l) => { const i = l.indexOf(':'); return [l.slice(0, i).trim(), l.slice(i + 1).trim()]; }));
+    try { return new Response(await readFile(join('public', path)), { headers: { ...extra, 'content-type': types[extname(path)] || 'application/octet-stream' } }); }
     catch { return new Response('Not found', { status: 404 }); }
   } },
 };

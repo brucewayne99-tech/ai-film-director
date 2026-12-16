@@ -118,7 +118,7 @@ export async function historyView() {
       segmented([['', 'All'], ['image', 'Images'], ['video', 'Videos']], g.filter.kind, (v) => g.setFilter({ kind: v })),
       segmented([['', 'Any status'], ['done', `Done${n('done')}`], ['pending', `Running${n('pending')}`], ['store_failed', `Not saved${n('store_failed')}`], ['failed', `Failed${n('failed')}`], ['fav', '★ Favorites']],
         g.filter.status, (v) => (v === 'fav' ? g.setFilter({ status: 'done', favorite: true }) : g.setFilter({ status: v, favorite: false }))),
-      h('div', { class: 'grid g2 stack-sm' }, h('div', { class: 'search' }, q), models)),
+      h('div', { class: 'grid g2 mobile-1' }, h('div', { class: 'search' }, q), models)),
     g.el);
 }
 export { isVideoAsset };

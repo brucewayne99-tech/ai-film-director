@@ -14,7 +14,7 @@ async function limitsView() {
   return h('div', { class: 'stack' },
     h('div', { class: 'card' }, h('h2', {}, 'Daily spending limit'),
       h('p', { class: 'small muted' }, 'Before a paid generation is sent, the Studio adds what iCreat charged today (UTC) plus pending estimates. If the new request would pass the limit, it stops and asks you first. iCreat itself does not enforce this limit.'),
-      h('div', { class: 'grid g2 stack-sm' },
+      h('div', { class: 'grid g2 mobile-1' },
         h('div', { class: 'stat' }, h('div', { class: 'v' }, fmtCost(lim.spent_today_usd)), h('div', { class: 'l' }, 'Spent today, as returned by iCreat'),
           lim.daily_limit_usd ? h('div', { class: 'progress', style: { marginTop: '8px' } }, h('i', { style: { width: `${used}%` } })) : null),
         h('div', {}, field('Limit per day (USD)', input, 'Leave empty for no limit.'), save))),
