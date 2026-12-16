@@ -40,9 +40,16 @@ export async function createJob(env, db, { idemKey, projectId = null, shotId = n
   return { job: await first(db, 'SELECT * FROM jobs WHERE id = ?', id), duplicate: false };
 }
 
-const outputs = (result) => (Array.isArray(result) ? result : result ? [result] : [])
-  .map((r) => (typeof r === 'string' ? r : r?.url || r?.download_url))
-  .filter((u) => typeof u === 'string' && u.startsWith('https://'));
+// Normalize iCreat's documented result resources and common wrapped response shapes.
+// Keep both URLs because url is for preview while download_url is intended for file retrieval.
+const outputs = (data) => {
+  const candidates = [data?.result, data?.data?.result, data?.results, data?.data?.results, data?.data, data];
+  const list = candidates.find(Array.isArray);
+  const single = candidates.find((x) => x && typeof x === 'object' && (x.url || x.download_url));
+  return (list || (single ? [single] : []))
+    .map((item) => typeof item === 'string' ? { url: item, download_url: item } : { url: item?.url, download_url: item?.download_url })
+    .filter((item) => [item.download_url, item.url].some((u) => typeof u === 'string' && u.startsWith('https://')));
+};
 
 export async function refreshJob(env, db, ctx, job) {
   if (!job.provider_task_id) return job;
