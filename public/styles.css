@@ -236,3 +236,5 @@ details.card > summary::after { content: "▾"; color: var(--faint); margin-left
 details.card[open] > summary::after { content: "▴"; }
 .chips > * { flex-shrink: 0; }
 .grid > .card + .card, .grid > * + .card { margin-top: 0; }
+.split.clipsplit { grid-template-columns: minmax(0, 300px) minmax(0, 1fr); }
+@media (max-width: 760px) { .split.clipsplit { grid-template-columns: minmax(0, 1fr); } .split.clipsplit > :first-child { max-width: 320px; width: 100%; margin: 0 auto; } }

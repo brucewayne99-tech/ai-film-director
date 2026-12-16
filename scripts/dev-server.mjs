@@ -6,10 +6,11 @@ import { extname, join } from 'node:path';
 import worker from '../src/worker.js';
 import { fakeD1, fakeR2 } from '../test/helpers.js';
 import { setDevOrigin } from '../src/lib/urls.js';
+import { getModel } from '../src/catalog/models.js';
 
 const PORT = Number(process.env.PORT || 8788);
 setDevOrigin(`http://localhost:${PORT}`);
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.txt': 'text/plain', '.css': 'text/css', '.png': 'image/png' };
 const realFetch = globalThis.fetch;
 const png = await readFile(new URL('./sample.png', import.meta.url)).catch(() => Buffer.alloc(0));
 const mp4 = await readFile(new URL('./sample.mp4', import.meta.url)).catch(() => Buffer.alloc(0));
@@ -42,7 +43,8 @@ globalThis.fetch = async (url, init = {}) => {
     };
     return Response.json({ choices: [{ message: { content: JSON.stringify(plan) } }] });
   }
-  if (u.startsWith('https://api.icreat.ai/v1/task/submit/')) { const id = `tk_${Date.now()}_${Math.round(Math.random() * 1e6)}`; kinds.set(id, u.includes('video') ? 'mp4' : 'png'); return Response.json({ task_id: id }); }
+  if (u.startsWith('https://api.icreat.ai/v1/task/submit/')) { const id = `tk_${Date.now()}_${Math.round(Math.random() * 1e6)}`; const model = getModel(decodeURIComponent(u.split('/task/submit/')[1] || ''));
+    kinds.set(id, model?.tasks.some((t) => t.includes('video')) || u.includes('video') ? 'mp4' : 'png'); return Response.json({ task_id: id }); }
   if (u.startsWith('https://api.icreat.ai/v1/task/result')) {
     const id = JSON.parse(init.body).task_id;
     if (++polls % 2) return Response.json({ status: 'RUNNING', result: [] });
