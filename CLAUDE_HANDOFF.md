@@ -1,3 +1,7 @@
+# Status update 2026-12-16 (Studio V2.1)
+
+Studio V2 was rebuilt: D1/R2 persistence, job system, iCreat catalog with per-model adapters, Multi-Director system with action/approval layer, Character Lab, storyboard, timeline with browser export. See README for the verification table. Nothing has been tested against the real iCreat API yet.
+
 # AI Film Director Studio V2 — Claude Handoff
 
 ## Mission

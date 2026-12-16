@@ -1,0 +1,72 @@
+// Local preview: runs the Worker with an in-memory D1/R2 and a simulated iCreat API.
+// Usage: node scripts/dev-server.mjs  (no credits are spent; nothing leaves this machine)
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { extname, join } from 'node:path';
+import worker from '../src/worker.js';
+import { fakeD1, fakeR2 } from '../test/helpers.js';
+import { setDevOrigin } from '../src/lib/urls.js';
+
+const PORT = Number(process.env.PORT || 8788);
+setDevOrigin(`http://localhost:${PORT}`);
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' };
+const realFetch = globalThis.fetch;
+const png = await readFile(new URL('./sample.png', import.meta.url)).catch(() => Buffer.alloc(0));
+const mp4 = await readFile(new URL('./sample.mp4', import.meta.url)).catch(() => Buffer.alloc(0));
+let polls = 0;
+const kinds = new Map();
+
+globalThis.fetch = async (url, init = {}) => {
+  const u = String(url);
+  if (u.startsWith('https://api.icreat.ai/v1/chat/completions')) {
+    const body = JSON.parse(init.body);
+    if (body.max_tokens === 40 || body.max_tokens === 80) {
+      if (body.tools) return Response.json({ choices: [{ message: { tool_calls: [{ function: { name: 'ping', arguments: '{"value":1}' } }] } }] });
+      return Response.json({ choices: [{ message: { content: '{"ok": true}' } }] });
+    }
+    const plan = {
+      reply: 'I see a quiet, rain-soaked drama. Here is a concept, a bible, two characters and a 6-shot plan. I also propose the first keyframe.',
+      questions: ['Should the ending stay ambiguous?'],
+      actions: [
+        { type: 'set_concept', title: 'Storm Door', logline: 'Soaked and out of options, Lina knocks on the one door she swore never to open again.', treatment: 'A single night. Rain outside, warm lamps inside.', genre: 'Drama', tone: 'quiet, intimate' },
+        { type: 'set_bible', bible: { palette: 'cold teal exterior, amber interior', lighting: 'motivated practicals, wet reflections', camera: 'handheld close-ups, static wides', editingRhythm: 'slow, holds on faces' } },
+        { type: 'upsert_character', name: 'Lina', description: 'Woman, 27, tired eyes', hair: 'long dark wavy, wet', wardrobe: 'red-white striped sweater' },
+        { type: 'upsert_character', name: 'Adam', description: 'Man, 45, grey stubble', wardrobe: 'grey t-shirt' },
+        { type: 'upsert_location', name: 'Porch', description: 'Brick house porch at night, heavy rain', timeOfDay: 'night', weather: 'rain' },
+        { type: 'set_shots', shots: [1, 2, 3, 4, 5, 6].map((n) => ({ id: `SH${n}`, scene: 'S1', seconds: 5, purpose: 'build tension', action: ['Wide: house in rain', 'Lina knocks', 'Door opens', 'Adam stares', 'She steps in', 'Towel on shoulders'][n - 1], framing: n % 2 ? 'wide' : 'close-up', characters: n > 1 ? ['Lina'] : [], imagePrompt: `Shot ${n}, rain, night`, videoPrompt: `Shot ${n} motion` })) },
+        { type: 'generate', shotId: 'SH2', stage: 'keyframe', modelId: 'google/gemini-3-1-flash-image', prompt: 'Close-up of Lina knocking, rain on her face, porch light', useCharacterRefs: ['Lina'] },
+      ],
+    };
+    return Response.json({ choices: [{ message: { content: JSON.stringify(plan) } }] });
+  }
+  if (u.startsWith('https://api.icreat.ai/v1/task/submit/')) { const id = `tk_${Date.now()}_${Math.round(Math.random() * 1e6)}`; kinds.set(id, u.includes('video') ? 'mp4' : 'png'); return Response.json({ task_id: id }); }
+  if (u.startsWith('https://api.icreat.ai/v1/task/result')) {
+    const id = JSON.parse(init.body).task_id;
+    if (++polls % 2) return Response.json({ status: 'RUNNING', result: [] });
+    return Response.json({ status: 'SUCCEEDED', result: [{ url: `https://cdn.mock/${id}.${kinds.get(id) || 'png'}` }], costUSD: 0.04 });
+  }
+  if (u.startsWith('https://cdn.mock/')) return new Response(u.endsWith('.mp4') ? mp4 : png, { headers: { 'content-type': u.endsWith('.mp4') ? 'video/mp4' : 'image/png' } });
+  if (u.startsWith('https://api.icreat.ai/v1/models')) return new Response('not found', { status: 404 });
+  return realFetch(url, init);
+};
+
+const env = {
+  ICREAT_API_KEY: 'sk-local', APP_PASSWORD: 'local', DB: fakeD1(), MEDIA: fakeR2(),
+  ASSETS: { fetch: async (req) => {
+    let path = new URL(req.url).pathname;
+    if (path === '/') path = '/index.html';
+    try { return new Response(await readFile(join('public', path)), { headers: { 'content-type': types[extname(path)] || 'application/octet-stream' } }); }
+    catch { return new Response('Not found', { status: 404 }); }
+  } },
+};
+
+http.createServer(async (req, res) => {
+  const chunks = [];
+  for await (const c of req) chunks.push(c);
+  const request = new Request(`http://localhost:${PORT}${req.url}`, { method: req.method, headers: req.headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : Buffer.concat(chunks) });
+  const waits = [];
+  const out = await worker.fetch(request, env, { waitUntil: (p) => waits.push(p) });
+  res.writeHead(out.status, Object.fromEntries(out.headers));
+  res.end(Buffer.from(await out.arrayBuffer()));
+  await Promise.all(waits);
+}).listen(PORT, () => console.log(`Studio preview on http://localhost:${PORT} (password: local)`));

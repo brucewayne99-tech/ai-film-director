@@ -12,5 +12,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: for f in public/*.js src/*.js src/**/*.js; do [ -f "$f" ] && node --check "$f"; done
-      - run: npm test
+      - name: Syntax check every JavaScript file
+        run: find src public scripts test -name '*.js' -o -name '*.mjs' | xargs -n1 node --check
+      - name: Unit and API tests (mocked iCreat, in-memory D1/R2)
+        run: npm test
