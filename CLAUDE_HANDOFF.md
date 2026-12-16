@@ -29,21 +29,22 @@ The owner wants a director that is flexible across genres. Do not force a Christ
 - Starter prompt playbooks in `src/playbooks.js`.
 - Existing image generation adapter in `src/images.js`.
 - GitHub Actions test workflow in `.github/workflows/studio-v2-checks.yml`.
-- Current latest changes add a Spicy Mode checkbox to the Director panel, pass it to /api/plan, and tell the director not to reject ordinary adult swimwear/bikini/fashion advertising just because clothing is revealing.
+- Current changes add Spicy Mode controls to Director, Image Studio and Video Studio. Spicy Mode is a creative-direction preference, not an app-side moderation system.
 - Character profiles are currently browser localStorage only. They are not durable or shared across devices.
 - Storyboard/timeline is currently a visual prototype, not a real nonlinear editor.
 - Do not claim the whole product is production-ready. Run tests and inspect all integration routes first.
 
-## Spicy Mode requirement
-There is now a UI checkbox named **Spicy Mode** in the Director panel.
-Expected behavior:
-- OFF: normal adaptive professional director behavior.
-- ON: support clearly adult fashion/editorial/swimwear/bikini/fitness/beachwear and bold commercial concepts. Do not treat a bikini or revealing fashion brief as inherently disallowed.
-- Keep adult ages explicit where relevant and maintain professional, non-exploitative commercial framing.
-- Never sexualize minors, create non-consensual intimate imagery, or imply provider restrictions can be bypassed.
-- The mode is a creative brief flag, not a magic filter bypass. Each generation model/provider may have its own policy. Surface a clear provider rejection rather than silently rewriting or endlessly retrying the request.
-- Extend Spicy Mode to image and video generation controls, not only the director's planning request, while keeping model-specific policy handling.
-- Add clear model capability labels: supported, limited, unsupported, unknown. Do not promise that all models accept the same content.
+## Spicy Mode and content handling
+
+The owner explicitly does not want a separate application-side NSFW moderation layer.
+
+Requirements:
+- Spicy Mode is a creative-direction toggle available in Director, Image Studio and Video Studio.
+- When enabled, preserve the user's requested bold, sensual, swimwear, bikini, fashion or adult-oriented creative direction. Do not automatically soften, rewrite or reject prompts because of revealing clothing or adult-oriented themes.
+- Do not add application-invented NSFW filters, keyword blocklists, safety classifiers or custom content rejection rules.
+- Send the request to the selected iCreat model/provider. Let the provider apply its own policies and return its actual result or rejection.
+- Display provider errors transparently. Do not pretend to bypass provider restrictions.
+- Do not add extra content-policy disclaimers to ordinary creative prompts.
 
 ## Complete iCreat model catalog — critical requirement
 The current UI only has a tiny hard-coded starter list. It is NOT the full iCreat catalog.
@@ -122,7 +123,7 @@ Do not change or delete `main` until Studio V2 is deployed and verified as the p
 - Every model offered for generation has a verified adapter and schema test.
 - Director creates coherent treatments and useful shot lists from short natural-language ideas.
 - Director preserves user-supplied dialogue and character continuity.
-- Spicy Mode does not reject adult bikini/swimwear/fashion advertising merely due to revealing clothing; model-specific limitations are honestly surfaced.
+- No custom app-side NSFW moderation or prompt blocklists exist. Spicy Mode passes creative intent through; provider responses are surfaced.
 - Text-to-image, image-to-image, text-to-video and image-to-video work end-to-end for each supported model.
 - Jobs cannot accidentally submit twice or create duplicate charges.
 - Projects and reference assets persist across devices.
@@ -133,7 +134,7 @@ Do not change or delete `main` until Studio V2 is deployed and verified as the p
 1. Read the entire repository and inspect recent commit history. Treat this handoff as requirements, not proof that existing code is correct.
 2. Run tests and inspect build/deployment failures.
 3. Verify current iCreat catalog and API documentation. Find the supported model discovery method before coding the full catalog.
-4. Complete Spicy Mode across image/video/director with transparent provider capability handling.
+4. Verify Spicy Mode is wired across Director, Image Studio and Video Studio without adding application-side NSFW moderation.
 5. Implement catalog sync, model filters, accurate model metadata and model-specific adapters/playbooks.
 6. Build the director orchestrator and persistent project/continuity data model.
 7. Work in small commits on `studio-v2`, run tests after each meaningful change, and report exact completed vs. unverified work.
