@@ -6,7 +6,11 @@ import { controlsFor } from './catalog/adapters.js';
 import { loadProject } from './lib/store.js';
 import * as P from './routes/projects.js';
 import * as D from './routes/directors.js';
-import { createJob, refreshJob, pollActiveJobs } from './routes/jobs.js';
+import { createJob, refreshJob, pollActiveJobs, retryStore } from './routes/jobs.js';
+import * as E from './routes/episodes.js';
+import * as M from './routes/money.js';
+import * as S from './routes/studio.js';
+import * as CFG from './director/config.js';
 import { upload, serve } from './routes/media.js';
 import { DEFAULT_DIRECTOR } from './director/registry.js';
 
@@ -40,7 +44,10 @@ route('GET', '/api/directors/discover', async ({ env }) => D.discover(env));
 
 route('GET', '/api/projects', async ({ env }) => ({ projects: await P.listProjects(needDb(env)) }));
 route('POST', '/api/projects', async ({ env, body }) => P.createProject(needDb(env), body));
-route('GET', '/api/projects/:id', async ({ env, p }) => project(needDb(env), p.id));
+route('GET', '/api/projects/:id', async ({ env, p }) => {
+  const b = await project(needDb(env), p.id);
+  return { ...b, episodes: await E.listEpisodes(env.DB, p.id), modes: await S.getModes(env.DB, p.id) };
+});
 route('PATCH', '/api/projects/:id', async ({ env, p, body }) => { await project(needDb(env), p.id); return P.updateProject(env.DB, p.id, body); });
 route('DELETE', '/api/projects/:id', async ({ env, p }) => { await P.deleteProject(needDb(env), p.id); return { ok: true }; });
 route('POST', '/api/projects/:id/director', async ({ env, p, body, origin }) => P.talkToDirector(env, needDb(env), p.id, body, origin), { bodyLimit: 60_000 });
@@ -68,14 +75,73 @@ route('GET', '/api/characters/:id/versions', async ({ env, p }) => ({ versions: 
 route('POST', '/api/characters/:id/refs', async ({ env, p, body }) => ({ character: await P.addRef(needDb(env), p.id, body) }));
 route('PATCH', '/api/refs/:id', async ({ env, p, body }) => ({ characters: await P.updateRef(needDb(env), p.id, body) }));
 
-route('GET', '/api/assets', async ({ env }) => ({ assets: await all(needDb(env), 'SELECT a.*, p.title AS project_title FROM assets a LEFT JOIN projects p ON p.id = a.project_id ORDER BY a.created_at DESC LIMIT 400') }));
+route('GET', '/api/assets', async ({ env, url }) => {
+  const q = url.searchParams;
+  const where = [], args = [];
+  if (q.get('kind')) { where.push('a.kind = ?'); args.push(q.get('kind')); }
+  if (q.get('project')) { where.push('a.project_id = ?'); args.push(q.get('project')); }
+  if (q.get('source') === 'generated') where.push('a.job_id IS NOT NULL');
+  if (q.get('source') === 'uploaded') where.push('a.job_id IS NULL');
+  if (q.get('q')) { where.push('(a.prompt LIKE ? OR a.model_id LIKE ? OR p.title LIKE ?)'); const t = `%${q.get('q').slice(0, 100)}%`; args.push(t, t, t); }
+  const assets = q.get('source') === 'reference' ? [] : await all(needDb(env), `SELECT a.*, p.title AS project_title, j.cost_usd AS cost_usd FROM assets a
+    LEFT JOIN projects p ON p.id = a.project_id LEFT JOIN jobs j ON j.id = a.job_id ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+    ORDER BY a.created_at DESC LIMIT 400`, ...args);
+  const refs = !q.get('source') || q.get('source') === 'reference' ? await all(env.DB, `SELECT r.id, r.url, r.role, r.created_at, c.name AS character FROM character_refs r
+    JOIN characters c ON c.id = r.character_id ${q.get('q') ? 'WHERE c.name LIKE ?' : ''} ORDER BY r.created_at DESC LIMIT 200`, ...(q.get('q') ? [`%${q.get('q').slice(0, 100)}%`] : [])) : [];
+  return { assets, references: q.get('kind') && q.get('kind') !== 'image' ? [] : refs };
+});
 route('GET', '/api/jobs', async ({ env, url }) => {
   const pid = url.searchParams.get('project');
   return { jobs: pid ? await all(needDb(env), 'SELECT * FROM jobs WHERE project_id = ? ORDER BY created_at DESC LIMIT 200', pid) : await all(needDb(env), 'SELECT * FROM jobs ORDER BY created_at DESC LIMIT 200') };
 });
 route('POST', '/api/jobs', async ({ env, body, origin }) => createJob(env, needDb(env), {
-  idemKey: body.idemKey, projectId: str(body.project_id, 40) || null, shotId: str(body.shot_id, 40) || null, modelId: str(body.model_id, 200), input: body.input || {}, origin,
+  idemKey: body.idemKey, projectId: str(body.project_id, 40) || null, shotId: str(body.shot_id, 40) || null,
+  mode: body.mode === 'director' ? 'director' : 'manual', modelId: str(body.model_id, 200), input: body.input || {}, origin,
 }), { bodyLimit: 60_000 });
+route('POST', '/api/jobs/:id/store', async ({ env, p }) => {
+  const job = await first(needDb(env), 'SELECT * FROM jobs WHERE id = ?', p.id);
+  if (!job) throw bad('Job not found', 404);
+  return { job: await retryStore(env, env.DB, job) };
+});
+
+// Studio modes and Director prompt help (AI Director mode only)
+route('GET', '/api/modes', async ({ env, url }) => S.getModes(needDb(env), url.searchParams.get('project')));
+route('PUT', '/api/modes', async ({ env, body }) => S.setMode(needDb(env), str(body.project_id, 40) || null, body.kind, body.mode));
+route('POST', '/api/studio/assist', async ({ env, body }) => S.assistPrompt(env, needDb(env), body));
+
+// Director configuration
+route('GET', '/api/director-config', async ({ env, url }) => {
+  const scope = url.searchParams.get('scope');
+  const project = url.searchParams.get('project'), model = url.searchParams.get('model');
+  return {
+    defaults: { sections: CFG.DEFAULT_SECTIONS, spicy: CFG.DEFAULT_SPICY, version: CFG.DEFAULTS_VERSION },
+    locked: CFG.LOCKED_CORE,
+    custom: scope ? await CFG.getRow(needDb(env), CFG.checkScope(scope)) : null,
+    effective: await CFG.effectiveConfig(needDb(env), project, model),
+  };
+});
+route('PUT', '/api/director-config', async ({ env, body }) => ({ custom: await CFG.saveRow(needDb(env), CFG.checkScope(body.scope), body) }), { bodyLimit: 400_000 });
+route('DELETE', '/api/director-config', async ({ env, url }) => { await CFG.resetRow(needDb(env), url.searchParams.get('scope')); return { ok: true }; });
+route('GET', '/api/director-config/export', async ({ env }) => CFG.exportAll(needDb(env)));
+route('POST', '/api/director-config/import', async ({ env, body }) => CFG.importAll(needDb(env), body), { bodyLimit: 2_000_000 });
+
+// Episodes and clips
+route('GET', '/api/projects/:id/episodes', async ({ env, p }) => ({ episodes: await E.listEpisodes(needDb(env), p.id) }));
+route('POST', '/api/projects/:id/episodes', async ({ env, p, body }) => { await project(needDb(env), p.id); return E.createEpisode(env.DB, p.id, body); });
+route('GET', '/api/episodes/:eid', async ({ env, p }) => E.getEpisode(needDb(env), p.eid));
+route('PATCH', '/api/episodes/:eid', async ({ env, p, body }) => E.updateEpisode(needDb(env), p.eid, body));
+route('DELETE', '/api/episodes/:eid', async ({ env, p }) => { await E.deleteEpisode(needDb(env), p.eid); return { ok: true }; });
+route('POST', '/api/episodes/:eid/clips', async ({ env, p, body }) => E.addClip(needDb(env), p.eid, body));
+route('PATCH', '/api/clips/:cid', async ({ env, p, body }) => E.updateClip(needDb(env), p.cid, body));
+route('POST', '/api/clips/:cid/move', async ({ env, p, body }) => E.moveClip(needDb(env), p.cid, Number(body.dir) < 0 ? -1 : 1));
+route('DELETE', '/api/clips/:cid', async ({ env, p }) => E.deleteClip(needDb(env), p.cid));
+route('POST', '/api/clips/:cid/generate', async ({ env, p, body, origin }) => E.generateClip(env, needDb(env), p.cid, body, origin));
+
+// Pricing and spending
+route('GET', '/api/pricing', async ({ env }) => ({ overrides: await M.listOverrides(needDb(env)) }));
+route('PUT', '/api/pricing/:model', async ({ env, p, body }) => ({ override: await M.setOverride(needDb(env), p.model, body) }));
+route('DELETE', '/api/pricing/:model', async ({ env, p }) => { await M.deleteOverride(needDb(env), p.model); return { ok: true }; });
+route('GET', '/api/spending', async ({ env, url }) => M.spending(needDb(env), url.searchParams.get('project')));
 route('POST', '/api/jobs/:id/refresh', async ({ env, p, ctx }) => {
   const job = await first(needDb(env), 'SELECT * FROM jobs WHERE id = ?', p.id);
   if (!job) throw bad('Job not found', 404);

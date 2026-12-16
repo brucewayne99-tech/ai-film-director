@@ -6,7 +6,8 @@ import { icreat } from '../lib/icreat.js';
 import { checkMediaUrl } from '../lib/urls.js';
 import { getModel, usable } from '../catalog/models.js';
 import { controlsFor } from '../catalog/adapters.js';
-import { SYSTEM, BILLABLE, buildContext, validateResponse } from '../director/core.js';
+import { CONTRACT, BILLABLE, buildContext, validateResponse } from '../director/core.js';
+import { effectiveConfig, systemPrompt } from '../director/config.js';
 import { runDirector } from '../director/adapter.js';
 import { applyAction, upsertCharacter } from '../director/apply.js';
 import { getDirector } from './directors.js';
@@ -53,7 +54,7 @@ export async function deleteProject(db, id) {
   await run(db, 'DELETE FROM projects WHERE id = ?', id);
 }
 
-const modelSummary = () => usable().map((x) => ({
+export const modelSummary = () => usable().map((x) => ({
   id: x.id, kind: x.tasks.some((t) => t.includes('video')) ? 'video' : 'image', tasks: x.tasks, controls: controlsFor(x), playbook: x.playbook,
 }));
 
@@ -78,8 +79,9 @@ export async function talkToDirector(env, db, projectId, body, origin) {
   await run(db, 'INSERT INTO director_messages (id, project_id, director_model, role, content, created_at) VALUES (?, ?, ?, ?, ?, ?)',
     userMsgId, projectId, director.model_id, 'user', message, now());
 
-  const context = buildContext({ ...data, models: modelSummary(), history: data.messages.slice(-10).map((m) => ({ role: m.role, content: m.content })) });
-  const out = await runDirector({ client: icreat(env), director, system: SYSTEM, context, userMessage: message, validate: (raw) => validateResponse(raw, { isUsableModel }) });
+  const cfg = await effectiveConfig(db, projectId, director.model_id);
+  const context = buildContext({ ...data, spicyText: cfg.spicy, models: modelSummary(), history: data.messages.slice(-10).map((m) => ({ role: m.role, content: m.content })) });
+  const out = await runDirector({ client: icreat(env), director, system: systemPrompt(cfg, CONTRACT), context, userMessage: message, validate: (raw) => validateResponse(raw, { isUsableModel }) });
 
   const msgId = uid('msg_');
   await run(db, 'INSERT INTO director_messages (id, project_id, director_model, role, content, data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -152,7 +154,7 @@ export async function deleteShot(db, projectId, shotId) {
 }
 
 export async function addAsset(db, projectId, body) {
-  const kind = oneOf(body.kind, ['image', 'video', 'audio', 'frame', 'export'], 'image');
+  const kind = oneOf(body.kind, ['image', 'video', 'audio', 'frame', 'export', 'episode'], 'image');
   const url = checkMediaUrl(body.url);
   const id = uid('ast_');
   await run(db, 'INSERT INTO assets (id, project_id, shot_id, kind, url, media_key, prompt, meta, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
