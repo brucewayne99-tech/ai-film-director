@@ -25,7 +25,7 @@ test('forwards the plan request with the server-side key', async (t) => {
   const res = await call('secret', { idea: 'قصة', model: 'm', totalSeconds: 30, clipSeconds: 5 });
   assert.equal(res.status, 200);
   assert.equal(sent.init.headers.authorization, 'Bearer test-key');
-  assert.match(sent.body.messages[1].content, /so 6 shots/);
+  assert.match(sent.body.messages[1].content, /approximately 6 shots/);
 });
 
 test('sends the user prompt to the image model unchanged', async (t) => {
