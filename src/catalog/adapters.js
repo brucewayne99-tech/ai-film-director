@@ -1,157 +1,177 @@
-import { bad, int, oneOf, str } from '../lib/http.js';
+import { bad, oneOf, str } from '../lib/http.js';
 import { checkMediaUrl } from '../lib/urls.js';
 
-// One adapter per verified request schema. Each adapter declares the controls the UI may show
-// and turns a model-neutral request into the exact iCreat payload. Nothing here rewrites the prompt.
+// Payload builders, one per request-schema family documented by iCreat. Each model in models.js
+// picks a family and supplies its documented values (cfg). The UI only shows controls that cfg declares.
+// Nothing here rewrites or extends the prompt.
 
-const urlsOf = (refs, roles) =>
-  (Array.isArray(refs) ? refs : [])
-    .filter((r) => r && r.url && (!roles || roles.includes(r.role || 'reference')))
-    .map((r) => checkMediaUrl(r.url));
+const urls = (list, max) => (Array.isArray(list) ? list : []).filter((r) => r && r.url).map((r) => checkMediaUrl(r.url)).slice(0, max ?? 100);
 
-const prompt = (input, max) => {
+function prompt(input, max = 8000) {
   const p = String(input.prompt ?? '').trim();
   if (!p) throw bad('Write a prompt');
   if (p.length > max) throw bad(`Prompt is too long for this model (max ${max} characters)`);
   return p;
-};
-
-const duration = (input, c) => {
-  const d = Number(input.duration);
-  if (c.allowAuto && d === -1) return -1;
-  if (!Number.isInteger(d) || d < c.min || d > c.max) throw bad(`Duration must be ${c.min}–${c.max} seconds${c.allowAuto ? ' (or auto)' : ''}`);
-  return d;
-};
-
-const pick = (v, list, label) => {
+}
+function pick(v, list, label) {
   if (!list.includes(v)) throw bad(`${label} must be one of: ${list.join(', ')}`);
   return v;
-};
+}
+function duration(input, d) {
+  if (d.fixed) return d.fixed;
+  const n = Number(input.duration);
+  if (d.allowAuto && n === -1) return -1;
+  if (d.values) { if (!d.values.includes(n)) throw bad(`Duration must be one of: ${d.values.join(', ')} seconds`); return n; }
+  if (!Number.isInteger(n) || n < d.min || n > d.max) throw bad(`Duration must be ${d.min}–${d.max} seconds${d.allowAuto ? ' (or auto)' : ''}`);
+  return n;
+}
 
-export const ADAPTERS = {
-  // Google Nano Banana 2 text-to-image: prompt, aspect_ratio, image_size (all required).
-  'nano-banana-t2i': {
+export const FAMILIES = {
+  // Flat image body: prompt + optional aspect/size/quality + optional reference URL list.
+  flatImage: {
     kind: 'image',
-    controls: { aspects: ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'], sizes: ['1K', '2K', '4K'], maxRefs: 0 },
+    controls: (c) => ({ aspects: c.aspects || [], sizes: c.sizes || [], qualities: c.qualities || [], maxRefs: c.maxRefs || 0, needsRefs: Boolean(c.needsRefs) }),
     build(input, c) {
-      return { prompt: prompt(input, 8192), aspect_ratio: pick(input.aspect, c.aspects, 'Aspect ratio'), image_size: pick(input.size, c.sizes, 'Size') };
+      const body = { prompt: prompt(input, c.promptMax || 8192) };
+      if (c.aspects?.length) body[c.aspectField || 'aspect_ratio'] = pick(input.aspect, c.aspects, 'Aspect ratio');
+      if (c.sizes?.length) body[c.sizeField || 'size'] = pick(input.size, c.sizes, 'Size');
+      if (c.qualities?.length) body[c.qualityField || 'quality'] = oneOf(input.quality, c.qualities, c.qualities[0]);
+      const refs = urls(input.references, c.maxRefs || 0);
+      if (c.needsRefs && !refs.length) throw bad('This model needs at least one reference image');
+      if (refs.length) body[c.imageField || 'image'] = refs;
+      return { ...body, ...(c.extra || {}) };
     },
   },
-  // Google Nano Banana 2 (generation and editing): adds `image`, up to 11 reference URLs.
-  'nano-banana-edit': {
+  // Qwen Image: input.messages[{role:user, content:[{image}..., {text}]}] + parameters{size, watermark}.
+  qwenImage: {
     kind: 'image',
-    controls: { aspects: ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'], sizes: ['1K', '2K', '4K'], maxRefs: 11 },
+    controls: (c) => ({ sizes: c.sizes, maxRefs: c.maxRefs || 0 }),
     build(input, c) {
-      const image = urlsOf(input.references).slice(0, c.maxRefs);
-      return { prompt: prompt(input, 8192), ...(image.length && { image }), aspect_ratio: pick(input.aspect, c.aspects, 'Aspect ratio'), image_size: pick(input.size, c.sizes, 'Size') };
-    },
-  },
-  // Nano Banana Pro: prompt and optional `image` (up to 11). Other options are not documented.
-  'nano-banana-pro': {
-    kind: 'image',
-    controls: { aspects: [], sizes: [], maxRefs: 11 },
-    build(input, c) {
-      const image = urlsOf(input.references).slice(0, c.maxRefs);
-      return { prompt: prompt(input, 8192), ...(image.length && { image }) };
-    },
-  },
-  // Qwen Image 2.1: `input` and `parameters` are siblings; images travel in input.messages.
-  // The message content layout below follows the documented structure but is not live-verified.
-  qwen: {
-    kind: 'image',
-    controls: { aspects: ['1:1', '9:16', '16:9', '3:4', '4:3'], sizes: [], maxRefs: 10 },
-    build(input, c) {
-      const sizes = { '1:1': '1024*1024', '9:16': '768*1360', '16:9': '1360*768', '3:4': '960*1280', '4:3': '1280*960' };
-      const images = urlsOf(input.references).slice(0, c.maxRefs);
+      const images = urls(input.references, c.maxRefs || 0);
       return {
         input: { messages: [{ role: 'user', content: [...images.map((image) => ({ image })), { text: prompt(input, 6000) }] }] },
-        parameters: { size: sizes[pick(input.aspect, c.aspects, 'Aspect ratio')], watermark: false },
+        parameters: { size: pick(input.size, c.sizes, 'Size'), watermark: false },
       };
     },
   },
-  // OpenAI GPT Image 2: prompt, size ("WxH"), quality. Only "high" and WxH sizes appear in iCreat's example.
-  'gpt-image': {
-    kind: 'image',
-    controls: { aspects: ['1:1', '2:3', '3:2'], sizes: [], qualities: ['high', 'medium', 'low'], maxRefs: 0 },
-    build(input, c) {
-      const sizes = { '1:1': '1024x1024', '2:3': '1024x1536', '3:2': '1536x1024' };
-      return { prompt: prompt(input, 8000), size: sizes[pick(input.aspect, c.aspects, 'Aspect ratio')], quality: oneOf(input.quality, c.qualities, 'high') };
-    },
-  },
-  // Seedance 2.5: content[] with text + image_url items (role reference_image); ratio, resolution, duration, audio.
-  seedance25: {
+  // content[] video (Seedance, MiniMax H3): text item + image_url items with roles.
+  contentVideo: {
     kind: 'video',
-    controls: { aspects: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9', 'adaptive'], resolutions: ['480p', '720p'], duration: { min: 4, max: 30, allowAuto: true }, audio: true, maxRefs: 30, needsImage: false },
-    build(input, c) {
-      const refs = urlsOf(input.references).slice(0, c.maxRefs);
-      if (c.needsImage && !refs.length) throw bad('This model needs at least one reference image');
-      return {
-        content: [{ type: 'text', text: prompt(input, 12000) }, ...refs.map((url) => ({ type: 'image_url', image_url: { url }, role: 'reference_image' }))],
-        ratio: pick(input.aspect, c.aspects, 'Aspect ratio'),
-        resolution: pick(input.resolution, c.resolutions, 'Resolution'),
-        duration: duration(input, c.duration),
-        generate_audio: input.audio !== false,
-        watermark: false,
-      };
-    },
-  },
-  // Seedance 2.0 family: same content[] layout with roles first_frame, last_frame, reference_image (max 9 images).
-  // Duration 4–15 or auto is documented; ratio and resolution lists are assumed from Seedance 2.5 (beta).
-  seedance20: {
-    kind: 'video',
-    controls: { aspects: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9', 'adaptive'], resolutions: ['480p', '720p'], duration: { min: 4, max: 15, allowAuto: true }, audio: true, maxRefs: 9, firstFrame: true, lastFrame: true },
+    controls: (c) => ({
+      aspects: c.aspects, resolutions: c.resolutions, duration: c.duration, audio: Boolean(c.audioField),
+      firstFrame: c.roles.includes('first_frame'), lastFrame: c.roles.includes('last_frame'),
+      maxRefs: c.roles.includes('reference_image') ? c.maxImages : 0, needsImage: Boolean(c.needsImage),
+    }),
     build(input, c) {
       const items = [];
-      if (input.firstFrame) items.push({ type: 'image_url', image_url: { url: checkMediaUrl(input.firstFrame) }, role: 'first_frame' });
-      if (input.lastFrame) items.push({ type: 'image_url', image_url: { url: checkMediaUrl(input.lastFrame) }, role: 'last_frame' });
-      for (const url of urlsOf(input.references)) items.push({ type: 'image_url', image_url: { url }, role: 'reference_image' });
-      if (items.length > c.maxRefs) throw bad(`At most ${c.maxRefs} images`);
-      return {
+      const img = (url, role) => ({ type: 'image_url', image_url: { url: checkMediaUrl(url) }, role });
+      if (input.firstFrame && c.roles.includes('first_frame')) items.push(img(input.firstFrame, 'first_frame'));
+      if (input.lastFrame && c.roles.includes('last_frame')) items.push(img(input.lastFrame, 'last_frame'));
+      if (c.roles.includes('reference_image')) for (const url of urls(input.references)) items.push(img(url, 'reference_image'));
+      if (c.maxImages != null && items.length > c.maxImages) throw bad(`At most ${c.maxImages} images for this model`);
+      if (c.needsImage && !items.length) throw bad(c.roles.includes('reference_image') ? 'Add at least one reference image' : 'Choose a first-frame image');
+      const body = {
         content: [{ type: 'text', text: prompt(input, 12000) }, ...items],
-        ratio: pick(input.aspect, c.aspects, 'Aspect ratio'),
+        [c.ratioField || 'ratio']: pick(input.aspect, c.aspects, 'Aspect ratio'),
         resolution: pick(input.resolution, c.resolutions, 'Resolution'),
         duration: duration(input, c.duration),
-        generate_audio: input.audio !== false,
       };
+      if (c.audioField) body[c.audioField] = input.audio !== false;
+      if (c.watermarkField) body[c.watermarkField] = false;
+      return body;
     },
   },
-  // Wan 2.7 (and its Spicy variants): input{prompt, negative_prompt, media[first_frame]} + parameters.
-  wan27: {
+  // input{prompt, negative_prompt, media[{type,url}]} + parameters{resolution, ratio, duration, watermark} (Wan 2.7/3.0, HappyHorse).
+  inputParamsVideo: {
     kind: 'video',
-    controls: { aspects: ['1:1', '9:16', '16:9', '3:4', '4:3'], resolutions: ['720P', '1080P'], duration: { min: 4, max: 15 }, negative: true, firstFrame: true, maxRefs: 0 },
+    controls: (c) => ({
+      aspects: c.aspects || [], resolutions: c.resolutions, duration: c.duration, negative: true,
+      firstFrame: c.media.includes('first_frame'), maxRefs: c.media.includes('reference_image') ? (c.maxMedia ?? 10) : 0, needsImage: Boolean(c.needsMedia),
+    }),
     build(input, c) {
-      const media = input.firstFrame ? [{ type: 'first_frame', url: checkMediaUrl(input.firstFrame) }] : [];
-      if (c.needsImage && !media.length) throw bad('Image-to-video needs a first-frame image');
+      const media = [];
+      if (input.firstFrame && c.media.includes('first_frame')) media.push({ type: 'first_frame', url: checkMediaUrl(input.firstFrame) });
+      if (c.media.includes('reference_image')) for (const url of urls(input.references)) media.push({ type: 'reference_image', url });
+      if (c.maxMedia != null && media.length > c.maxMedia) throw bad(`At most ${c.maxMedia} images for this model`);
+      if (c.needsMedia && !media.length) throw bad(c.media.includes('first_frame') ? 'Choose a first-frame image' : 'Add at least one reference image');
       const negative = str(input.negative, 2000);
+      const parameters = { resolution: pick(input.resolution, c.resolutions, 'Resolution') };
+      if (c.aspects?.length) parameters.ratio = pick(input.aspect, c.aspects, 'Aspect ratio');
+      parameters.duration = duration(input, c.duration);
+      parameters.watermark = false;
+      return { input: { prompt: prompt(input, 5000), ...(negative && { negative_prompt: negative }), ...(media.length && { media }) }, parameters };
+    },
+  },
+  // Seedance Economy: flat prompt + images[] (cited as @Image1 in the prompt) + resolution/ratio/duration.
+  economyVideo: {
+    kind: 'video',
+    controls: (c) => ({ aspects: c.aspects, resolutions: c.resolutions, duration: c.duration, maxRefs: 9 }),
+    build(input, c) {
+      const images = urls(input.references, 9);
+      return { prompt: prompt(input, 12000), ...(images.length && { images }), resolution: pick(input.resolution, c.resolutions, 'Resolution'), ratio: pick(input.aspect, c.aspects, 'Aspect ratio'), duration: duration(input, c.duration), watermark: false };
+    },
+  },
+  // Kling v3.0 text-to-video: prompt, mode (std 720p / pro 1080p / 4k), integer duration.
+  klingT2V: {
+    kind: 'video',
+    controls: (c) => ({ resolutions: c.resolutions, duration: c.duration }),
+    build: (input, c) => ({ prompt: prompt(input, 2500), mode: pick(input.resolution, c.resolutions, 'Mode'), duration: duration(input, c.duration) }),
+  },
+  // Gemini Omni Flash image-to-video: input[] items + response_format; needs the X-ICREAT-AI-GROUP header.
+  omniI2V: {
+    kind: 'video',
+    headers: { 'X-ICREAT-AI-GROUP': 'atlas' },
+    controls: (c) => ({ aspects: c.aspects, resolutions: c.resolutions, duration: c.duration, firstFrame: true, needsImage: true }),
+    build(input, c) {
+      if (!input.firstFrame) throw bad('Choose a starting image');
       return {
-        input: { prompt: prompt(input, 5000), ...(negative && { negative_prompt: negative }), ...(media.length && { media }) },
-        parameters: { resolution: pick(input.resolution, c.resolutions, 'Resolution'), ratio: pick(input.aspect, c.aspects, 'Aspect ratio'), duration: duration(input, c.duration), watermark: false },
+        input: [{ type: 'text', text: prompt(input, 5000) }, { type: 'image', url: checkMediaUrl(input.firstFrame) }],
+        response_format: { type: 'video', aspect_ratio: pick(input.aspect, c.aspects, 'Aspect ratio'), duration: duration(input, c.duration), resolution: pick(input.resolution, c.resolutions, 'Resolution') },
       };
     },
   },
-  // MiniMax H3: content[] (text, image_url with role reference_image), resolution 768P/2K, duration 4–15, ratio.
-  minimaxH3: {
+  // Wan 2.2 Spicy text-to-video: input{prompt, negative_prompt} + parameters{size}; always 5 s.
+  wan22T2V: {
     kind: 'video',
-    controls: { aspects: ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'], resolutions: ['768P', '2K'], duration: { min: 4, max: 15 }, maxRefs: 9 },
+    controls: (c) => ({ sizes: c.sizes, duration: { fixed: 5 }, negative: true }),
     build(input, c) {
-      const refs = urlsOf(input.references).slice(0, c.maxRefs);
-      return {
-        content: [{ type: 'text', text: prompt(input, 8000) }, ...refs.map((url) => ({ type: 'image_url', image_url: { url }, role: 'reference_image' }))],
-        resolution: pick(input.resolution, c.resolutions, 'Resolution'),
-        duration: duration(input, c.duration),
-        ratio: pick(input.aspect, c.aspects, 'Aspect ratio'),
-      };
+      const negative = str(input.negative, 2000);
+      return { input: { prompt: prompt(input, 5000), ...(negative && { negative_prompt: negative }) }, parameters: { size: pick(input.size, c.sizes, 'Size'), watermark: false } };
+    },
+  },
+  // Wan 2.2 Spicy image-to-video: input{img_url, prompt, negative_prompt} + parameters{resolution}; always 5 s.
+  wan22I2V: {
+    kind: 'video',
+    controls: (c) => ({ resolutions: c.resolutions, duration: { fixed: 5 }, negative: true, firstFrame: true, needsImage: true }),
+    build(input, c) {
+      if (!input.firstFrame) throw bad('Choose a starting image');
+      const negative = str(input.negative, 2000);
+      return { input: { img_url: checkMediaUrl(input.firstFrame), prompt: prompt(input, 5000), ...(negative && { negative_prompt: negative }) }, parameters: { resolution: pick(input.resolution, c.resolutions, 'Resolution'), watermark: false } };
+    },
+  },
+  // Wan 2.6 Spicy reference-to-video: input{prompt, reference_urls[]} + parameters{size, duration}.
+  wan26R2V: {
+    kind: 'video',
+    controls: (c) => ({ sizes: c.sizes, duration: c.duration, maxRefs: 5, needsRefs: true }),
+    build(input, c) {
+      const refs = urls(input.references, 5);
+      if (!refs.length) throw bad('Add at least one reference image');
+      return { input: { prompt: prompt(input, 5000), reference_urls: refs }, parameters: { size: pick(input.size, c.sizes, 'Size'), duration: duration(input, c.duration) } };
     },
   },
 };
 
 export function controlsFor(model) {
-  const a = model?.adapter && ADAPTERS[model.adapter];
-  return a ? { ...a.controls, ...(model.controls || {}) } : null;
+  const f = model?.family && FAMILIES[model.family];
+  return f ? { ...f.controls(model.cfg || {}), ...(model.cfg?.ui || {}) } : null;
 }
+export const headersFor = (model) => FAMILIES[model?.family]?.headers || null;
 
 export function buildPayload(model, input) {
-  const adapter = model?.adapter && ADAPTERS[model.adapter];
-  if (!adapter || model.status === 'listed') throw bad(`${model?.name || 'This model'} is in the catalog but not integrated yet`);
-  return adapter.build(input, controlsFor(model));
+  const f = model?.family && FAMILIES[model.family];
+  if (!f || model.status === 'listed') throw bad(`${model?.name || 'This model'} is in the catalog but its request format is not documented, so it cannot generate yet`);
+  return f.build(input, model.cfg || {});
 }
+
+// Kept for older imports.
+export const ADAPTERS = FAMILIES;

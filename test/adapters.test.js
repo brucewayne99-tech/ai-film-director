@@ -1,13 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { getModel, allModels } from '../src/catalog/models.js';
-import { buildPayload, controlsFor, ADAPTERS } from '../src/catalog/adapters.js';
+import { buildPayload, controlsFor, FAMILIES, headersFor } from '../src/catalog/adapters.js';
 
 const ref = 'https://studio.test/media/up/a.png';
 
-test('every adapter referenced by the catalog exists', () => {
-  for (const m of allModels()) if (m.adapter) assert.ok(ADAPTERS[m.adapter], m.id);
-  for (const m of allModels()) if (m.status !== 'listed') assert.ok(m.adapter, m.id);
+test('every integrated model has a family, valid controls and a source', () => {
+  for (const m of allModels()) {
+    if (m.status === 'listed') { assert.equal(controlsFor(m), null, m.id); continue; }
+    assert.ok(FAMILIES[m.family], m.id);
+    assert.ok(m.source, `${m.id} must cite its source`);
+    assert.notEqual(m.idSource, 'unknown', m.id);
+    const c = controlsFor(m);
+    for (const k of ['aspects', 'sizes', 'resolutions']) if (c[k]) assert.ok(Array.isArray(c[k]), `${m.id} ${k}`);
+  }
 });
 
 test('Seedance 2.5 image-to-video: content array with reference_image roles', () => {
@@ -39,13 +45,63 @@ test('Nano Banana 2 text-to-image sends exactly prompt, aspect_ratio, image_size
 test('Seedance 2.0 family supports first and last frame roles', () => {
   const body = buildPayload(getModel('bytedance/seedance-2-0-fast'), { prompt: 'x', aspect: '9:16', resolution: '720p', duration: 6, firstFrame: ref, lastFrame: ref });
   assert.deepEqual(body.content.slice(1).map((c) => c.role), ['first_frame', 'last_frame']);
+  assert.equal(body.watermark, false);
 });
 
-test('Qwen and GPT Image adapters produce documented top-level fields', () => {
-  const q = buildPayload(getModel('aliyun/qwen-image-2-1-turbo'), { prompt: 'x', aspect: '9:16', references: [{ url: ref }] });
-  assert.ok(q.input && q.parameters && !q.input.parameters);
-  const g = buildPayload(getModel('openai/gpt-image-2'), { prompt: 'x', aspect: '2:3' });
-  assert.deepEqual(g, { prompt: 'x', size: '1024x1536', quality: 'high' });
+test('Qwen Image: input.messages with separate image and text items, explicit size', () => {
+  const q = buildPayload(getModel('aliyun/qwen-image-3-0'), { prompt: 'x', size: '720*1280', references: [{ url: ref }] });
+  assert.deepEqual(q, { input: { messages: [{ role: 'user', content: [{ image: ref }, { text: 'x' }] }] }, parameters: { size: '720*1280', watermark: false } });
+  assert.throws(() => buildPayload(getModel('aliyun/qwen-image-3-0-global'), { prompt: 'x', size: '1280*960' }), /Size/);
+});
+
+test('GPT Image 2: documented size list and quality', () => {
+  const g = buildPayload(getModel('openai/gpt-image-2'), { prompt: 'x', size: '720x1280', quality: 'high', references: [{ url: ref }] });
+  assert.deepEqual(g, { prompt: 'x', size: '720x1280', quality: 'high', image: [ref] });
+  assert.throws(() => buildPayload(getModel('openai/gpt-image-2'), { prompt: 'x', size: '1024x1536' }), /Size/);
+});
+
+test('Seedream 5.0 Pro Edit sends images[] and requires one', () => {
+  const b = buildPayload(getModel('seedream-5.0-pro/edit'), { prompt: 'x', size: '1728x2304', references: [{ url: ref }] });
+  assert.deepEqual(b, { prompt: 'x', size: '1728x2304', images: [ref], watermark: false, output_format: 'png' });
+  assert.throws(() => buildPayload(getModel('seedream-5.0-pro/edit'), { prompt: 'x', size: '1728x2304' }), /reference image/);
+});
+
+test('Seedance Economy: flat prompt with images[]', () => {
+  const b = buildPayload(getModel('bytedance/seedance-2-5-economy'), { prompt: '@Image1 walks', aspect: '9:16', resolution: '1080p', duration: 10, references: [{ url: ref }] });
+  assert.deepEqual(b, { prompt: '@Image1 walks', images: [ref], resolution: '1080p', ratio: '9:16', duration: 10, watermark: false });
+});
+
+test('Wan 3.0 reference images go in input.media with type reference_image', () => {
+  const b = buildPayload(getModel('aliyun/wan3-0/image-to-video-global'), { prompt: 'x', aspect: '9:16', resolution: '480P', duration: 30, references: [{ url: ref }] });
+  assert.deepEqual(b.input.media, [{ type: 'reference_image', url: ref }]);
+  assert.equal(b.parameters.duration, 30);
+});
+
+test('HappyHorse I2V Spicy omits ratio (not documented)', () => {
+  const b = buildPayload(getModel('ali/happyhorse-1-1/image-to-video-spicy'), { prompt: 'x', resolution: '720P', duration: 5, firstFrame: ref });
+  assert.deepEqual(b.parameters, { resolution: '720P', duration: 5, watermark: false });
+});
+
+test('Kling v3.0, Wan 2.2 and Gemini Omni use their own layouts', () => {
+  assert.deepEqual(buildPayload(getModel('kwaivgi/kling-v3-0/text-to-video'), { prompt: 'x', resolution: 'pro', duration: 8 }), { prompt: 'x', mode: 'pro', duration: 8 });
+  assert.deepEqual(buildPayload(getModel('aliyun/wan2-2/image-to-video-global'), { prompt: 'x', resolution: '480P', firstFrame: ref }), { input: { img_url: ref, prompt: 'x' }, parameters: { resolution: '480P', watermark: false } });
+  const omni = getModel('atlas/gemini-omni-flash/image-to-video');
+  assert.deepEqual(buildPayload(omni, { prompt: 'x', aspect: '9:16', resolution: '720p', duration: 6, firstFrame: ref }).response_format, { type: 'video', aspect_ratio: '9:16', duration: 6, resolution: '720p' });
+  assert.deepEqual(headersFor(omni), { 'X-ICREAT-AI-GROUP': 'atlas' });
+});
+
+test('Seedance 2.0 Fast Image-to-Video allows only first/last frame', () => {
+  const c = controlsFor(getModel('bytedance/seedance-2-0-fast/image-to-video'));
+  assert.equal(c.maxRefs, 0);
+  assert.equal(c.firstFrame, true);
+  assert.throws(() => buildPayload(getModel('bytedance/seedance-2-0-fast/image-to-video'), { prompt: 'x', aspect: '9:16', resolution: '720p', duration: 5 }), /first-frame/);
+});
+
+test('Prices: per-resolution tables come from model pages, list prices from the pricing table', () => {
+  const sd = getModel('bytedance/seedance-2-0-fast');
+  assert.equal(sd.priceTable.table['720p'], 0.132);
+  assert.equal(sd.price.from, 0.039);
+  assert.equal(sd.price.unit, 'second');
 });
 
 test('controls for listed models are null so the UI cannot offer generation', () => {
