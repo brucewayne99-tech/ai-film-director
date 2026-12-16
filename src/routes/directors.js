@@ -26,7 +26,7 @@ export async function listDirectors(db) {
   const list = BUILT_IN_DIRECTORS.map((b) => merge({ ...b, status: 'untested' }, saved.get(b.model_id)));
   for (const r of rows) {
     if (BUILT_IN_DIRECTORS.some((b) => b.model_id === r.model_id)) continue;
-    list.push(merge({ model_id: r.model_id, label: r.model_id, provider: '', idSource: 'user', docs: null, caps: {}, params: { temperature: 0.7, max_tokens: 12000 }, builtIn: false }, r));
+    list.push(merge({ model_id: r.model_id, label: r.model_id, provider: '', protocol: parse(r.params, {}).protocol === 'anthropic' ? 'anthropic' : 'openai', idSource: 'user', docs: null, caps: {}, params: { temperature: 0.7, max_tokens: 12000 }, builtIn: false }, r));
   }
   return list.filter((d) => !d.hidden);
 }
@@ -36,7 +36,7 @@ export async function getDirector(db, modelId) {
   return list.find((d) => d.model_id === (modelId || DEFAULT_DIRECTOR)) || list.find((d) => d.model_id === DEFAULT_DIRECTOR);
 }
 
-const PARAM_KEYS = ['temperature', 'max_tokens', 'reasoning_effort', 'extra'];
+const PARAM_KEYS = ['temperature', 'max_tokens', 'reasoning_effort', 'extra', 'protocol'];
 
 export async function saveDirector(db, body) {
   const model_id = str(body.model_id, 200);
@@ -54,7 +54,8 @@ export async function saveDirector(db, body) {
 }
 
 export async function testDirector(env, db, modelId) {
-  const report = await probeDirector(icreat(env), modelId);
+  const director = await getDirector(db, modelId);
+  const report = await probeDirector(icreat(env), modelId, director?.model_id === modelId ? director.protocol : 'openai');
   const caps = { json: report.json, tools: report.tools };
   const status = report.reachable ? 'tested' : 'unreachable';
   const existing = await first(db, 'SELECT * FROM directors WHERE model_id = ?', modelId);

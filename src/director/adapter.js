@@ -29,25 +29,48 @@ function readReply(data, strategy) {
   return extractJson(msg.content ?? '');
 }
 
+// Claude models on iCreat use the Anthropic Messages format (/v1/messages).
+function anthropicBody(director, system, messages, strategy) {
+  const p = director.params || {};
+  const body = { model: director.model_id, system, messages, max_tokens: Number(p.max_tokens) || 12000 };
+  if (p.temperature != null) body.temperature = Number(p.temperature);
+  if (p.extra && typeof p.extra === 'object') Object.assign(body, p.extra, { model: director.model_id, system, messages });
+  if (strategy === 'tools') {
+    body.tools = [{ name: 'director_response', description: 'Return the Director reply and proposed studio actions.', input_schema: RESPONSE_SCHEMA }];
+    body.tool_choice = { type: 'tool', name: 'director_response' };
+  }
+  return body;
+}
+function readAnthropic(data, strategy) {
+  const blocks = Array.isArray(data?.content) ? data.content : [];
+  if (strategy === 'tools') { const t = blocks.find((b) => b.type === 'tool_use'); if (t) return t.input; }
+  return extractJson(blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n'));
+}
+const anthropicText = (data) => (Array.isArray(data?.content) ? data.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n') : '');
+
+// One call in whichever protocol the Director uses; returns { raw, text, usage }.
+export async function directorCall(client, director, system, messages, { strategy = 'text' } = {}) {
+  if (director.protocol === 'anthropic') {
+    const data = await client.messages(anthropicBody(director, system, messages, strategy === 'json' ? 'text' : strategy));
+    return { read: () => readAnthropic(data, strategy), text: anthropicText(data), usage: data.usage || null };
+  }
+  const data = await client.chat(requestBody(director, [{ role: 'system', content: system }, ...messages], strategy));
+  return { read: () => readReply(data, strategy), text: data?.choices?.[0]?.message?.content || '', usage: data.usage || null };
+}
+
 export async function runDirector({ client, director, system, context, userMessage, validate }) {
   const strategy = strategyFor(director.caps);
-  const messages = [
-    { role: 'system', content: system },
-    { role: 'user', content: `${context}\n\nOWNER MESSAGE:\n${userMessage}` },
-  ];
+  const messages = [{ role: 'user', content: `${context}\n\nOWNER MESSAGE:\n${userMessage}` }];
   const usage = [];
   let lastError;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const data = await client.chat(requestBody(director, messages, strategy));
-    usage.push(data.usage || null);
-    let raw;
+    const res = await directorCall(client, director, system, messages, { strategy });
+    usage.push(res.usage);
     try {
-      raw = readReply(data, strategy);
-      return { ...validate(raw), strategy, usage, attempts: attempt + 1 };
+      return { ...validate(res.read()), strategy, usage, attempts: attempt + 1 };
     } catch (e) {
       lastError = e;
-      const content = data?.choices?.[0]?.message?.content || '';
-      messages.push({ role: 'assistant', content: content || '(no content)' });
+      messages.push({ role: 'assistant', content: res.text || '(no content)' });
       messages.push({ role: 'user', content: `Your reply could not be used: ${e.message}. Reply again with only the JSON object described in the instructions.` });
     }
   }
@@ -55,7 +78,8 @@ export async function runDirector({ client, director, system, context, userMessa
 }
 
 // Small live checks (a few tokens each) so the studio knows what this model really supports.
-export async function probeDirector(client, modelId) {
+export async function probeDirector(client, modelId, protocol = 'openai') {
+  if (protocol === 'anthropic') return probeAnthropic(client, modelId);
   const report = { reachable: false, json: null, tools: null, errors: {} };
   const base = { model: modelId, max_tokens: 40, stream: false };
   const ask = [{ role: 'user', content: 'Reply with exactly this JSON and nothing else: {"ok": true}' }];
@@ -77,5 +101,23 @@ export async function probeDirector(client, modelId) {
     });
     report.tools = Boolean(r?.choices?.[0]?.message?.tool_calls?.[0]?.function);
   } catch (e) { report.tools = false; report.errors.tools = e.message; }
+  return report;
+}
+
+async function probeAnthropic(client, modelId) {
+  const report = { reachable: false, json: null, tools: null, errors: {}, protocol: 'anthropic' };
+  try {
+    const r = await client.messages({ model: modelId, max_tokens: 40, messages: [{ role: 'user', content: 'Reply with exactly this JSON and nothing else: {"ok": true}' }] });
+    report.reachable = true;
+    report.sample = anthropicText(r).slice(0, 120);
+    try { report.json = extractJson(anthropicText(r)).ok === true; } catch { report.json = false; }
+  } catch (e) { report.errors.basic = e.message; return report; }
+  try {
+    const r = await client.messages({ model: modelId, max_tokens: 80, messages: [{ role: 'user', content: 'Call the ping tool with value 1.' }],
+      tools: [{ name: 'ping', input_schema: { type: 'object', properties: { value: { type: 'integer' } }, required: ['value'] } }], tool_choice: { type: 'tool', name: 'ping' } });
+    report.tools = Array.isArray(r?.content) && r.content.some((b) => b.type === 'tool_use');
+  } catch (e) { report.tools = false; report.errors.tools = e.message; }
+  // JSON mode (response_format) is an OpenAI-format option; Claude models are steered by tools or text instead.
+  if (report.json === true) report.json = null;
   return report;
 }

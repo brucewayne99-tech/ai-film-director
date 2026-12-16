@@ -155,3 +155,34 @@ test('Spicy Mode off is stated in context', () => {
   const ctx = buildContext({ project: { title: 't', spicy: false }, characters: [], locations: [], shots: [], continuity: [], assets: [], models: [], history: [] });
   assert.match(ctx, /Spicy Mode is OFF/);
 });
+
+test('Claude Directors use the Anthropic messages endpoint with tools when tested', async (t) => {
+  const env = makeEnv();
+  const api = client(env, await signIn(env));
+  const calls = mockICreat(t, {
+    [`${API}messages`]: (body) => body.tools?.[0]?.name === 'ping'
+      ? { content: [{ type: 'tool_use', name: 'ping', input: { value: 1 } }] }
+      : body.tools ? { content: [{ type: 'tool_use', name: 'director_response', input: { reply: 'claude via tools', actions: [] } }] }
+        : { content: [{ type: 'text', text: '{"ok": true}' }] },
+  });
+  const tested = await api('POST', '/api/directors/test', { model_id: 'claude-sonnet-5' });
+  assert.equal(tested.data.report.protocol, 'anthropic');
+  assert.equal(tested.data.director.caps.tools, true);
+  const { data } = await api('POST', '/api/projects', { title: 'P', director_model: 'claude-sonnet-5' });
+  const res = await api('POST', `/api/projects/${data.project.id}/director`, { message: 'hi' });
+  assert.equal(res.data.reply, 'claude via tools');
+  const last = calls.at(-1);
+  assert.equal(last.url, `${API}messages`);
+  assert.match(last.body.system, /All characters are adults/);
+  assert.equal(last.body.tool_choice.name, 'director_response');
+});
+
+test('Grok 4.6 is a built-in Director with documented tool calling', async () => {
+  const env = makeEnv();
+  const api = client(env, await signIn(env));
+  const { data } = await api('GET', '/api/directors');
+  const grok = data.directors.find((d) => d.model_id === 'grok-4.6');
+  assert.ok(grok);
+  assert.equal(grok.caps.tools, true);
+  assert.ok(data.directors.length >= 50);
+});
