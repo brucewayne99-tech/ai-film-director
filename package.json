@@ -1,0 +1,6 @@
+{
+  "name": "ai-film-director",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test" }
+}

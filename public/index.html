@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Film Director</title>
+<style>
+  body{font-family:system-ui,sans-serif;background:#111;color:#eee;max-width:640px;margin:auto;padding:16px}
+  label{display:block;margin:12px 0 4px;color:#aaa}
+  input,textarea,select,button{width:100%;box-sizing:border-box;font:inherit;padding:10px;border-radius:8px;border:1px solid #333;background:#1b1b1b;color:#eee}
+  button{background:#e0a526;color:#111;font-weight:bold;margin-top:16px}
+  article{background:#1b1b1b;border-radius:10px;padding:12px;margin-top:12px}
+  pre{white-space:pre-wrap;direction:ltr;text-align:left;color:#9cc}
+</style>
+</head>
+<body>
+<h1>🎬 AI Film Director</h1>
+<form id="f">
+  <label>كلمة سر الموقع</label><input id="password" type="password" required>
+  <label>فكرة الفيلم</label><textarea id="idea" rows="4" required></textarea>
+  <label>الحوار (اختياري، اتركه فاضي وهو بيكتبه)</label><textarea id="dialogue" rows="4"></textarea>
+  <label>اللهجة</label><input id="language" value="العربية، لهجة أردنية">
+  <label>موديل الكتابة (اكتب الـ Model ID من icreat.ai)</label>
+  <input id="model" list="models" value="claude-sonnet-5" required>
+  <datalist id="models"><option value="claude-sonnet-5"><option value="kimi-k3"></datalist>
+  <label>طول الفيلم (ثانية)</label><input id="totalSeconds" type="number" min="10" max="180" value="30">
+  <label>طول اللقطة</label>
+  <select id="clipSeconds"><option>5</option><option>10</option><option>15</option><option>20</option><option>30</option></select>
+  <label>المقاس</label><select id="aspect"><option>9:16</option><option>16:9</option></select>
+  <button id="go">خطّط الفيلم</button>
+</form>
+<p id="status"></p>
+<div id="out"></div>
+<script src="app.js"></script>
+</body>
+</html>
