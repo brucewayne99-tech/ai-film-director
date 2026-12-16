@@ -1,29 +1,115 @@
-import { buildRequest } from './director.js';
-import { buildImage } from './images.js';
-const API='https://api.icreat.ai/v1';
-const fail=(error,status=400)=>Response.json({error},{status});
-async function samePassword(a,b){const hash=async s=>new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));const [x,y]=await Promise.all([hash(a),hash(b)]);return x.reduce((d,v,i)=>d|(v^y[i]),0)===0}
-async function post(path,env,body){const r=await fetch(API+'/'+path,{method:'POST',headers:{authorization:'Bearer '+env.ICREAT_API_KEY,'content-type':'application/json'},body:JSON.stringify(body)});const raw=await r.text();let data;try{data=JSON.parse(raw)}catch{data={error:raw.slice(0,500)}}if(!r.ok)throw Error('iCreat '+r.status+': '+(data.error||data.message||raw.slice(0,400)));return data}
-export default {async fetch(request,env){
- const {pathname}=new URL(request.url);
- if(pathname==='/api/health'&&request.method==='GET')return Response.json({ok:true,service:'AI Film Director',version:'studio-v2',configured:Boolean(env.ICREAT_API_KEY&&env.APP_PASSWORD)});
- if(!['/api/plan','/api/image','/api/video','/api/result'].includes(pathname))return fail('not found',404);
- if(request.method!=='POST')return fail('method not allowed',405);
- if(!env.ICREAT_API_KEY||!env.APP_PASSWORD)return fail('Configure ICREAT_API_KEY and APP_PASSWORD as Worker Secrets.',500);
- if(!(await samePassword(request.headers.get('x-app-password')||'',env.APP_PASSWORD)))return fail('Unauthorized',401);
- try{const input=await request.json();
- if(pathname==='/api/plan'){const data=await post('chat/completions',env,buildRequest(input));return Response.json(data,{headers:{'cache-control':'no-store'}})}
- if(pathname==='/api/image'){const img=buildImage(input);const data=await post('task/submit/'+img.path,env,img.body);return Response.json(data,{headers:{'cache-control':'no-store'}})}
- if(pathname==='/api/video'){
-  const model=String(input.model||'').trim(),prompt=String(input.prompt||'').trim();if(!model||!prompt)throw Error('A model and prompt are required');if(prompt.length>12000)throw Error('Prompt is too long');
-  if(!model.startsWith('bytedance/seedance-2-5'))throw Error('This video model does not yet have a verified iCreat schema. Choose Seedance 2.5.');
-  const mode=input.mode==='i2v'?'image-to-video':'text-to-video',duration=Number(input.duration||5);if(!Number.isInteger(duration)||duration<4||duration>30)throw Error('Seedance duration must be 4–30 whole seconds');
-  const ratio=['16:9','4:3','1:1','3:4','9:16','21:9','adaptive'].includes(input.aspect)?input.aspect:'16:9';const resolution=['480p','720p'].includes(input.resolution)?input.resolution:'720p';
-  const content=[{type:'text',text:prompt}];if(mode==='image-to-video'){const url=String(input.image_url||'');if(!/^https:\/\//i.test(url))throw Error('Image-to-video requires an HTTPS image URL');content.push({type:'image_url',image_url:{url},role:'first_frame',need_review:Boolean(input.need_review)})}
-  const data=await post('task/submit/bytedance/seedance-2-5/'+mode,env,{content,ratio,resolution,duration,generate_audio:Boolean(input.generate_audio),watermark:false});return Response.json(data,{headers:{'cache-control':'no-store'}})
- }
- if(!input.task_id)throw Error('task_id is required');
- if(String(input.model||'').startsWith('bytedance/seedance-2-5')){const status=await post('task/query-status',env,{task_id:String(input.task_id)});if(status.status==='FAILED'||status.status!=='SUCCEEDED')return Response.json(status);const result=await post('task/get-result',env,{task_id:String(input.task_id)});return Response.json({status:'SUCCEEDED',result:Array.isArray(result)?result:(result.result||[]),costUSD:result.costUSD})}
- const result=await post('task/result',env,{task_id:String(input.task_id)});return Response.json(result,{headers:{'cache-control':'no-store'}})
- }catch(e){const message=e.message||'Request failed';return fail(message,message.startsWith('iCreat ')?502:400)}
-}};
+import { HttpError, json, readJson, bad, str } from './lib/http.js';
+import { ensureSchema, all, first } from './lib/db.js';
+import { login, requireAuth } from './lib/auth.js';
+import { allModels, SYNCED } from './catalog/models.js';
+import { controlsFor } from './catalog/adapters.js';
+import { loadProject } from './lib/store.js';
+import * as P from './routes/projects.js';
+import * as D from './routes/directors.js';
+import { createJob, refreshJob, pollActiveJobs } from './routes/jobs.js';
+import { upload, serve } from './routes/media.js';
+import { DEFAULT_DIRECTOR } from './director/registry.js';
+
+const routes = [];
+const route = (method, pattern, handler, opts = {}) => {
+  const keys = [];
+  const re = new RegExp(`^${pattern.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; })}$`);
+  routes.push({ method, re, keys, handler, ...opts });
+};
+
+const needDb = (env) => { if (!env.DB) throw bad('Database (D1 binding DB) is not configured. See README: Cloudflare setup.', 503); return env.DB; };
+const project = async (db, id) => { const p = await loadProject(db, id); if (!p) throw bad('Project not found', 404); return p; };
+
+route('GET', '/api/health', async ({ env }) => ({
+  ok: true, service: 'AI Film Director Studio', version: 'studio-v2.1',
+  secrets: Boolean(env.ICREAT_API_KEY && env.APP_PASSWORD), database: Boolean(env.DB), media: Boolean(env.MEDIA),
+}), { open: true });
+route('POST', '/api/login', async ({ env, request, body }) => ({ token: await login(request, env, env.DB, body.password) }), { open: true });
+
+route('GET', '/api/catalog', async () => ({
+  synced: SYNCED,
+  source: 'iCreat documentation (icreat.ai/hub/docs). iCreat does not document an account model-list endpoint.',
+  models: allModels().map((m) => ({ ...m, controls: controlsFor(m) })),
+}));
+
+route('GET', '/api/directors', async ({ env }) => ({ directors: await D.listDirectors(env.DB), default: DEFAULT_DIRECTOR }));
+route('POST', '/api/directors', async ({ env, body }) => ({ director: await D.saveDirector(needDb(env), body) }));
+route('POST', '/api/directors/test', async ({ env, body }) => D.testDirector(env, needDb(env), str(body.model_id, 200)));
+route('POST', '/api/directors/hide', async ({ env, body }) => { await D.hideDirector(needDb(env), str(body.model_id, 200)); return { ok: true }; });
+route('GET', '/api/directors/discover', async ({ env }) => D.discover(env));
+
+route('GET', '/api/projects', async ({ env }) => ({ projects: await P.listProjects(needDb(env)) }));
+route('POST', '/api/projects', async ({ env, body }) => P.createProject(needDb(env), body));
+route('GET', '/api/projects/:id', async ({ env, p }) => project(needDb(env), p.id));
+route('PATCH', '/api/projects/:id', async ({ env, p, body }) => { await project(needDb(env), p.id); return P.updateProject(env.DB, p.id, body); });
+route('DELETE', '/api/projects/:id', async ({ env, p }) => { await P.deleteProject(needDb(env), p.id); return { ok: true }; });
+route('POST', '/api/projects/:id/director', async ({ env, p, body, origin }) => P.talkToDirector(env, needDb(env), p.id, body, origin), { bodyLimit: 60_000 });
+route('POST', '/api/projects/:id/proposals/:pid', async ({ env, p, body, origin }) => {
+  const result = await P.decide(env, needDb(env), p.id, p.pid, body.decision === 'reject' ? 'reject' : 'approve', origin, 'owner', body.edited);
+  return { result, project: await loadProject(env.DB, p.id) };
+});
+route('POST', '/api/projects/:id/shots', async ({ env, p, body }) => P.addShot(needDb(env), p.id, body));
+route('POST', '/api/projects/:id/shots/reorder', async ({ env, p, body }) => P.reorderShots(needDb(env), p.id, body.ids));
+route('PATCH', '/api/projects/:id/shots/:sid', async ({ env, p, body }) => P.updateShot(needDb(env), p.id, p.sid, body));
+route('DELETE', '/api/projects/:id/shots/:sid', async ({ env, p }) => P.deleteShot(needDb(env), p.id, p.sid));
+route('POST', '/api/projects/:id/assets', async ({ env, p, body }) => P.addAsset(needDb(env), p.id, body));
+route('PATCH', '/api/projects/:id/assets/:aid', async ({ env, p, body }) => P.updateAsset(needDb(env), p.id, p.aid, body));
+route('PATCH', '/api/projects/:id/continuity/:cid', async ({ env, p, body }) => P.updateContinuity(needDb(env), p.id, p.cid, body));
+route('PUT', '/api/projects/:id/timeline', async ({ env, p, body }) => P.saveTimeline(needDb(env), p.id, body.items));
+route('GET', '/api/projects/:id/versions', async ({ env, p }) => ({ versions: await P.versions(needDb(env), p.id) }));
+route('POST', '/api/projects/:id/versions/:vid/restore', async ({ env, p }) => P.restoreVersion(needDb(env), p.id, p.vid));
+route('GET', '/api/projects/:id/costs', async ({ env, p }) => P.costReport(needDb(env), p.id));
+route('POST', '/api/projects/:id/characters/:cid', async ({ env, p, body }) => P.linkCharacter(needDb(env), p.id, p.cid, body.link !== false));
+
+route('GET', '/api/characters', async ({ env }) => ({ characters: await P.listCharacters(needDb(env)) }));
+route('POST', '/api/characters', async ({ env, body }) => ({ character: await P.saveCharacter(needDb(env), body) }));
+route('PATCH', '/api/characters/:id', async ({ env, p, body }) => ({ character: await P.saveCharacter(needDb(env), body, p.id) }));
+route('GET', '/api/characters/:id/versions', async ({ env, p }) => ({ versions: await P.characterVersions(needDb(env), p.id) }));
+route('POST', '/api/characters/:id/refs', async ({ env, p, body }) => ({ character: await P.addRef(needDb(env), p.id, body) }));
+route('PATCH', '/api/refs/:id', async ({ env, p, body }) => ({ characters: await P.updateRef(needDb(env), p.id, body) }));
+
+route('GET', '/api/assets', async ({ env }) => ({ assets: await all(needDb(env), 'SELECT a.*, p.title AS project_title FROM assets a LEFT JOIN projects p ON p.id = a.project_id ORDER BY a.created_at DESC LIMIT 400') }));
+route('GET', '/api/jobs', async ({ env, url }) => {
+  const pid = url.searchParams.get('project');
+  return { jobs: pid ? await all(needDb(env), 'SELECT * FROM jobs WHERE project_id = ? ORDER BY created_at DESC LIMIT 200', pid) : await all(needDb(env), 'SELECT * FROM jobs ORDER BY created_at DESC LIMIT 200') };
+});
+route('POST', '/api/jobs', async ({ env, body, origin }) => createJob(env, needDb(env), {
+  idemKey: body.idemKey, projectId: str(body.project_id, 40) || null, shotId: str(body.shot_id, 40) || null, modelId: str(body.model_id, 200), input: body.input || {}, origin,
+}), { bodyLimit: 60_000 });
+route('POST', '/api/jobs/:id/refresh', async ({ env, p, ctx }) => {
+  const job = await first(needDb(env), 'SELECT * FROM jobs WHERE id = ?', p.id);
+  if (!job) throw bad('Job not found', 404);
+  return { job: await refreshJob(env, env.DB, ctx, job) };
+});
+route('POST', '/api/media', async ({ env, request }) => upload(request, env), { raw: true });
+
+async function handle(request, env, ctx) {
+  const url = new URL(request.url);
+  if (url.pathname.startsWith('/media/')) return serve(request, env, url.pathname.slice(7));
+  if (!url.pathname.startsWith('/api/')) return env.ASSETS ? env.ASSETS.fetch(request) : new Response('Not found', { status: 404 });
+  try {
+    const r = routes.find((x) => x.method === request.method && x.re.test(url.pathname));
+    if (!r) throw bad(routes.some((x) => x.re.test(url.pathname)) ? 'Method not allowed' : 'Not found', routes.some((x) => x.re.test(url.pathname)) ? 405 : 404);
+    if (!r.open && (!env.ICREAT_API_KEY || !env.APP_PASSWORD)) throw bad('Add ICREAT_API_KEY and APP_PASSWORD as Worker secrets in Cloudflare.', 503);
+    await ensureSchema(env.DB);
+    if (!r.open) await requireAuth(request, env);
+    const m = url.pathname.match(r.re);
+    const p = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
+    const body = r.raw || ['GET', 'DELETE'].includes(request.method) ? {} : await readJson(request, r.bodyLimit);
+    return json(await r.handler({ env, ctx, request, url, p, body, origin: url.origin }));
+  } catch (e) {
+    if (e instanceof HttpError) return json({ error: e.message, ...e.extra }, e.status);
+    const status = e.status >= 400 ? 502 : 500;
+    console.log('Unhandled', e.stack || e.message);
+    return json({ error: e.message || 'Server error' }, status);
+  }
+}
+
+export default {
+  fetch: handle,
+  async scheduled(_event, env, ctx) {
+    if (!env.DB || !env.ICREAT_API_KEY) return;
+    await ensureSchema(env.DB);
+    ctx.waitUntil(pollActiveJobs(env, env.DB, ctx));
+  },
+};

@@ -3,6 +3,12 @@
   "name": "ai-film-director",
   "main": "src/worker.js",
   "compatibility_date": "2026-06-01",
-  "assets": { "directory": "./public" },
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  // Wrangler creates these resources on first deploy when no id is given.
+  // If your deploy log says it cannot, create them in the dashboard (see README) and add "database_id".
+  "d1_databases": [{ "binding": "DB", "database_name": "ai-film-director" }],
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "ai-film-director-media" }],
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "observability": { "enabled": true },
   "previews": {}
 }
