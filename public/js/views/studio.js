@@ -169,16 +169,19 @@ export async function genPanel({ kind, shot = null, prompt = '', modelId = null,
       return;
     }
     const { directors, default: def } = await loadDirectors();
-    const d = directors.find((x) => x.model_id === (b?.project.director_model || def)) || directors[0];
+    const chosen = modes.directors?.[kind] || b?.project.director_model || def;
+    const d = directors.find((x) => x.model_id === chosen) || directors[0];
+    const dirSel = select(directors.map((x) => [x.model_id, `${x.label} · ${x.provider}${x.status === 'tested' ? ' ✓' : ''}`]), d?.model_id);
+    dirSel.onchange = async () => { modes = await api('PUT', '/api/modes', { project_id: pid, kind, director: dirSel.value }); if (b) b.modes = modes; toast('Director changed for this studio', 'ok'); drawMode(); };
     const request = h('textarea', { placeholder: 'Tell the Director what you want (or leave empty to improve your draft below)', style: { minHeight: '70px' } });
     const ask = h('button', { class: 'btn sm' }, `✦ Write prompt with ${d?.label || 'Director'}`);
     const notes = h('div', { class: 'tiny muted' });
     ask.onclick = () => guard(ask, async () => {
-      const r = await api('POST', '/api/studio/assist', { project_id: pid, kind, model_id: modelSel.value, request: request.value, draft: promptBox.value, shot_id: shot?.id });
+      const r = await api('POST', '/api/studio/assist', { project_id: pid, kind, director_model: dirSel.value, model_id: modelSel.value, request: request.value, draft: promptBox.value, shot_id: shot?.id });
       promptBox.value = r.prompt; notes.textContent = r.notes ? `Director: ${r.notes}` : '';
       toast('Prompt written. Edit it freely before generating.', 'ok'); updateEstimate();
     });
-    directorBox.replaceChildren(h('div', { class: 'card', style: { background: 'var(--bg2)', marginBottom: '10px' } }, field('Ask the Director', request), ask, notes));
+    directorBox.replaceChildren(h('div', { class: 'card', style: { background: 'var(--bg2)', marginBottom: '10px' } }, field(`AI Director for ${kind === 'video' ? 'Video' : 'Image'} Studio`, dirSel), field('Ask the Director', request), ask, notes));
     callInfo.replaceChildren(h('span', { class: 'chip gold' }, `"Write prompt" calls ${d?.label || 'the Director'}`), ' "Generate" calls only the generation model.');
   };
   modelSel.onchange = () => { renderControls(); updateEstimate(); drawMode(); };

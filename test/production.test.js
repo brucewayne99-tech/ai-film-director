@@ -39,10 +39,13 @@ test('Director prompt help is refused in Manual mode and works in AI Director mo
   assert.equal(refused.status, 409);
   assert.equal(calls.length, 0);
   const modes = await api('PUT', '/api/modes', { project_id: pid, kind: 'video', mode: 'director' });
-  assert.deepEqual(modes.data, { image: 'manual', video: 'director' });
+  assert.equal(modes.data.video, 'director');
+  await api('PUT', '/api/modes', { project_id: pid, kind: 'video', director: 'grok-4.6' });
   const ok = await api('POST', '/api/studio/assist', { project_id: pid, kind: 'video', model_id: 'aliyun/wan2-7/text-to-video', request: 'rainy window' });
   assert.equal(ok.status, 200);
   assert.match(ok.data.prompt, /push-in/);
+  assert.equal(ok.data.director, 'grok-4.6');
+  assert.equal(calls.at(-1).body.model, 'grok-4.6');
   assert.equal(calls.filter((c) => c.url.includes('task/submit')).length, 0, 'assist never generates');
   const img = await api('POST', '/api/studio/assist', { project_id: pid, kind: 'image', model_id: 'google/gemini-3-1-flash-image', request: 'x' });
   assert.equal(img.status, 409, 'Image Studio keeps its own mode');

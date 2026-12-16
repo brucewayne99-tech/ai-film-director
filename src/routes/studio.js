@@ -13,11 +13,16 @@ import { getDirector } from './directors.js';
 const MODES = ['manual', 'director'];
 export async function getModes(db, projectId) {
   const scope = `project:${projectId || 'none'}`;
-  const rows = db ? (await db.prepare("SELECT key, value FROM prefs WHERE scope = ? AND key IN ('mode:image','mode:video')").bind(scope).all()).results : [];
-  const get = (k) => rows.find((r) => r.key === k)?.value || 'manual';
-  return { image: get('mode:image'), video: get('mode:video') };
+  const rows = db ? (await db.prepare("SELECT key, value FROM prefs WHERE scope = ?").bind(scope).all()).results : [];
+  const get = (k, def) => rows.find((r) => r.key === k)?.value || def;
+  return { image: get('mode:image', 'manual'), video: get('mode:video', 'manual'), directors: { image: get('director:image', null), video: get('director:video', null) } };
 }
-export async function setMode(db, projectId, kind, mode) {
+export async function setMode(db, projectId, kind, mode, director) {
+  if (director !== undefined) {
+    await run(db, 'INSERT INTO prefs (scope, key, value) VALUES (?, ?, ?) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value',
+      `project:${projectId || 'none'}`, `director:${oneOf(kind, ['image', 'video'], 'image')}`, str(director, 200));
+    if (!mode) return getModes(db, projectId);
+  }
   await run(db, 'INSERT INTO prefs (scope, key, value) VALUES (?, ?, ?) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value',
     `project:${projectId || 'none'}`, `mode:${oneOf(kind, ['image', 'video'], 'image')}`, oneOf(mode, MODES, 'manual'));
   return getModes(db, projectId);
@@ -36,7 +41,7 @@ export async function assistPrompt(env, db, body) {
   const model = getModel(str(body.model_id, 200));
   if (!model || model.status === 'listed') throw bad('Choose an integrated generation model');
   const bundle = projectId ? await loadProject(db, projectId) : null;
-  const director = await getDirector(db, str(body.director_model, 200) || bundle?.project.director_model);
+  const director = await getDirector(db, str(body.director_model, 200) || modes.directors[kind] || bundle?.project.director_model);
   const cfg = await effectiveConfig(db, projectId, director.model_id);
   const project = bundle?.project;
   const shot = body.shot_id && bundle ? bundle.shots.find((s) => s.id === body.shot_id) : null;

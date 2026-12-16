@@ -106,7 +106,7 @@ route('POST', '/api/jobs/:id/store', async ({ env, p }) => {
 
 // Studio modes and Director prompt help (AI Director mode only)
 route('GET', '/api/modes', async ({ env, url }) => S.getModes(needDb(env), url.searchParams.get('project')));
-route('PUT', '/api/modes', async ({ env, body }) => S.setMode(needDb(env), str(body.project_id, 40) || null, body.kind, body.mode));
+route('PUT', '/api/modes', async ({ env, body }) => S.setMode(needDb(env), str(body.project_id, 40) || null, body.kind, body.mode, body.director));
 route('POST', '/api/studio/assist', async ({ env, body }) => S.assistPrompt(env, needDb(env), body));
 
 // Director configuration
