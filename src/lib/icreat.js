@@ -37,6 +37,8 @@ export function icreat(env) {
     // Anthropic-format endpoint used by iCreat's Claude models.
     messages: (body) => call('messages', body, { timeoutMs: 280_000, headers: { 'anthropic-version': '2023-06-01' } }),
     result: (taskId) => call('task/result', { task_id: String(taskId) }, { timeoutMs: 30_000 }),
+    // Some model-specific iCreat docs expose a separate result-fetch endpoint.
+    getResult: (taskId) => call('task/get-result', { task_id: String(taskId) }, { timeoutMs: 30_000 }),
     // Not documented by iCreat; used only as a best-effort discovery hint.
     listModels: () => call('models', null, { method: 'GET', timeoutMs: 15_000 }),
   };
