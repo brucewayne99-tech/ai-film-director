@@ -86,18 +86,23 @@ export const FAMILIES = {
     kind: 'video',
     controls: (c) => ({
       aspects: c.aspects || [], resolutions: c.resolutions, duration: c.duration, negative: true,
-      firstFrame: c.media.includes('first_frame'), maxRefs: c.media.includes('reference_image') ? (c.maxMedia ?? 10) : 0, needsImage: Boolean(c.needsMedia),
+      firstFrame: c.media.includes('first_frame'), lastFrame: c.media.includes('last_frame'), audio: Boolean(c.audioParam),
+      maxRefs: c.media.includes('reference_image') ? (c.maxMedia ?? 10) : 0, needsImage: Boolean(c.needsMedia), negative: c.negative !== false,
     }),
     build(input, c) {
       const media = [];
       if (input.firstFrame && c.media.includes('first_frame')) media.push({ type: 'first_frame', url: checkMediaUrl(input.firstFrame) });
+      if (input.lastFrame && c.media.includes('last_frame')) media.push({ type: 'last_frame', url: checkMediaUrl(input.lastFrame) });
+      const frames = media.length;
       if (c.media.includes('reference_image')) for (const url of urls(input.references)) media.push({ type: 'reference_image', url });
+      if (c.framesExclusive && frames && media.length > frames) throw bad('First/last frames cannot be combined with reference images for this model');
       if (c.maxMedia != null && media.length > c.maxMedia) throw bad(`At most ${c.maxMedia} images for this model`);
       if (c.needsMedia && !media.length) throw bad(c.media.includes('first_frame') ? 'Choose a first-frame image' : 'Add at least one reference image');
-      const negative = str(input.negative, 2000);
+      const negative = c.negative === false ? '' : str(input.negative, 2000);
       const parameters = { resolution: pick(input.resolution, c.resolutions, 'Resolution') };
       if (c.aspects?.length) parameters.ratio = pick(input.aspect, c.aspects, 'Aspect ratio');
       parameters.duration = duration(input, c.duration);
+      if (c.audioParam) parameters[c.audioParam] = input.audio !== false;
       parameters.watermark = false;
       return { input: { prompt: prompt(input, 5000), ...(negative && { negative_prompt: negative }), ...(media.length && { media }) }, parameters };
     },
@@ -109,6 +114,15 @@ export const FAMILIES = {
     build(input, c) {
       const images = urls(input.references, 9);
       return { prompt: prompt(input, 12000), ...(images.length && { images }), resolution: pick(input.resolution, c.resolutions, 'Resolution'), ratio: pick(input.aspect, c.aspects, 'Aspect ratio'), duration: duration(input, c.duration), watermark: false };
+    },
+  },
+  // Hunyuan Hy Image: flat {size, messages:[{role:user, content:[{type:text,text},{type:image_url,image_url:{url}}]}]}.
+  hyImage: {
+    kind: 'image',
+    controls: (c) => ({ sizes: c.sizes, maxRefs: c.maxRefs || 0 }),
+    build(input, c) {
+      const images = urls(input.references, c.maxRefs || 0);
+      return { size: pick(input.size, c.sizes, 'Size'), messages: [{ role: 'user', content: [{ type: 'text', text: prompt(input, 8000) }, ...images.map((url) => ({ type: 'image_url', image_url: { url } }))] }] };
     },
   },
   // Kling v3.0 text-to-video: prompt, mode (std 720p / pro 1080p / 4k), integer duration.

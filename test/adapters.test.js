@@ -108,3 +108,12 @@ test('controls for listed models are null so the UI cannot offer generation', ()
   assert.equal(controlsFor(getModel('kwaivgi/kling-v3-omni')), null);
   assert.equal(controlsFor(getModel('aliyun/wan2-7/image-to-video')).needsImage, true);
 });
+
+test('Owner-supplied docs: HappyWan R2V Spicy, Hy Image 3.5, Seedream 5.5 Spicy', () => {
+  const hw = buildPayload(getModel('aliyun/happywan/reference-to-video-global'), { prompt: 'Image 1 walks', aspect: 'adaptive', resolution: '720P', duration: 40, references: [{ url: ref }], negative: 'ignored' });
+  assert.deepEqual(hw, { input: { prompt: 'Image 1 walks', media: [{ type: 'reference_image', url: ref }] }, parameters: { resolution: '720P', ratio: 'adaptive', duration: 40, audio: true, watermark: false } });
+  assert.throws(() => buildPayload(getModel('aliyun/happywan/reference-to-video-global'), { prompt: 'x', aspect: '1:1', resolution: '720P', duration: 5, firstFrame: ref, references: [{ url: ref }] }), /cannot be combined/);
+  const hy = buildPayload(getModel('hy-image-3.5-preview-global'), { prompt: 'x', size: '1280x720', references: [{ url: ref }] });
+  assert.deepEqual(hy, { size: '1280x720', messages: [{ role: 'user', content: [{ type: 'text', text: 'x' }, { type: 'image_url', image_url: { url: ref } }] }] });
+  assert.deepEqual(buildPayload(getModel('seedream-5.5/text-to-image-global'), { prompt: 'x', size: '1530x2720' }), { prompt: 'x', size: '1530x2720', watermark: false, output_format: 'png' });
+});
