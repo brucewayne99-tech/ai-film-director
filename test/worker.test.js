@@ -27,3 +27,18 @@ test('forwards the plan request with the server-side key', async (t) => {
   assert.equal(sent.init.headers.authorization, 'Bearer test-key');
   assert.match(sent.body.messages[1].content, /so 6 shots/);
 });
+
+test('sends the user prompt to the image model unchanged', async (t) => {
+  let sent;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    sent = { url, body: JSON.parse(init.body) };
+    return Response.json({ task_id: 't1' });
+  });
+  const res = await worker.fetch(new Request('https://x/api/image', {
+    method: 'POST', headers: { 'x-app-password': 'secret' },
+    body: JSON.stringify({ model: 'google/gemini-3-1-flash-image/text-to-image', prompt: 'a cat', aspect: '16:9' }),
+  }), env);
+  assert.equal(res.status, 200);
+  assert.equal(sent.url, 'https://api.icreat.ai/v1/task/submit/google/gemini-3-1-flash-image/text-to-image');
+  assert.deepEqual(sent.body, { prompt: 'a cat', aspect_ratio: '16:9', image_size: '1K' });
+});
