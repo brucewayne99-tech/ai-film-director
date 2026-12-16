@@ -25,5 +25,5 @@ export default {async fetch(request,env){
  if(!input.task_id)throw Error('task_id is required');
  if(String(input.model||'').startsWith('bytedance/seedance-2-5')){const status=await post('task/query-status',env,{task_id:String(input.task_id)});if(status.status==='FAILED'||status.status!=='SUCCEEDED')return Response.json(status);const result=await post('task/get-result',env,{task_id:String(input.task_id)});return Response.json({status:'SUCCEEDED',result:Array.isArray(result)?result:(result.result||[]),costUSD:result.costUSD})}
  const result=await post('task/result',env,{task_id:String(input.task_id)});return Response.json(result,{headers:{'cache-control':'no-store'}})
- }catch(e){return fail(e.message||'Request failed',502)}
+ }catch(e){const message=e.message||'Request failed';return fail(message,message.startsWith('iCreat ')?502:400)}
 }};
