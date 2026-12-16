@@ -12,4 +12,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: for f in public/*.js src/*.js src/**/*.js; do [ -f "$f" ] && node --check "$f"; done
       - run: npm test
