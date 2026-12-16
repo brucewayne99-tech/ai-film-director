@@ -59,5 +59,7 @@ async function render() {
 
 window.addEventListener('hashchange', () => { document.querySelectorAll('.sheet-bg').forEach((x) => x.remove()); render(); });
 window.addEventListener('afd:refresh', render);
+// Files are private: make sure this browser has the media cookie (older sessions signed in before it existed).
+if (state.token) api('POST', '/api/session', {}).catch(() => {});
 api('GET', '/api/health').then((hlt) => { state.health = hlt; }).catch(() => toast('Server not reachable', 'err'));
 render();
