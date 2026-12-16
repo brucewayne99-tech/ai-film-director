@@ -74,7 +74,7 @@ export async function instructionsView({ rerender }) {
     catch (e) { toast(e.message, 'err'); }
   }, '⬆ Import');
   const preview = h('button', { class: 'btn sm', onclick: () => {
-    const text = [...sections.filter((s) => s.enabled !== false && s.text.trim()).map((s) => `## ${s.title}\n${s.text}`), `## Fixed rules\n${data.locked.map((r) => `- ${r}`).join('\n')}`, '## Output format\n(the action contract)'].join('\n\n');
+    const text = [...sections.filter((s) => s.enabled !== false && s.text.trim()).map((s) => `## ${s.title}\n${s.text}`), `## Fixed rule\n${data.locked.map((r) => `- ${r}`).join('\n')}`, '## Output format\n(the action contract)'].join('\n\n');
     sheet('Final instructions sent to the Director', h('pre', { class: 'mono', style: { whiteSpace: 'pre-wrap' } }, text));
   } }, 'Preview final text');
 
@@ -82,7 +82,7 @@ export async function instructionsView({ rerender }) {
   return h('div', {}, await header('Director Instructions', 'Full control over how each Director thinks and writes'),
     h('div', { class: 'split' },
       h('div', { class: 'stack' }, scopeBar,
-        h('div', { class: 'card' }, h('h2', {}, '🔒 Fixed rules'), h('p', { class: 'tiny muted' }, 'Always included and not editable: the adult-character rule, protection against instructions hidden in project text, and the approval flow.'),
+        h('div', { class: 'card' }, h('h2', {}, 'Fixed rule'), h('p', { class: 'tiny muted' }, 'Always included. Every other instruction is editable below.'),
           h('ul', { class: 'small' }, data.locked.map((r) => h('li', {}, r)))),
         h('div', { class: 'card' }, h('div', { class: 'row' }, exportBtn, importBtn, preview, resetAll),
           data.effective.updateAvailable ? h('p', { class: 'tiny', style: { color: 'var(--warn)' } }, 'The app has newer default instructions. Your custom text is unchanged; reset a section to adopt the new default.') : null)),
