@@ -1,3 +1,4 @@
+import { briefPanel } from './brief.js';
 import { h, state, api, toast, guard, modelPicker, isVideoModel, verifyChip, priceShort, ApiError, field, select, selectCustom, loadProject, loadCatalog, loadDirectors, loadOverrides, estimate, dl, setBundle, chip, uid, watchJob, uploadFile, filePicker, mediaEl, sheet, fmtCost, ago, PENDING, confirmBox, openViewer, mediaCard, pageHead } from '../core.js';
 import { header, diagnoseButton } from './common.js';
 
@@ -191,41 +192,53 @@ export async function genPanel({ compact = false, kind, shot = null, prompt = ''
       promptBox.value = r.prompt; notes.textContent = r.notes ? `Director: ${r.notes}` : '';
       toast('Prompt written. Edit it freely before generating.', 'ok'); updateEstimate();
     });
-    // Director Intelligence: knowledge → structured spec → prompt compiled for this exact model. Nothing is generated.
-    const compose = h('button', { class: 'btn sm primary' }, '✧ Compose with Director Intelligence');
-    const composed = h('div');
-    compose.onclick = () => guard(compose, async () => {
-      if (!request.value.trim()) throw new Error('Tell the Director what you want first');
-      const r = await api('POST', '/api/intelligence/compose', { project_id: pid, kind, director_model: dirSel.value, model_id: modelSel.value, request: request.value, references: refs.map((x) => ({ url: x.url, role: x.role === 'face' ? 'identity' : x.role })), seconds: ctl.duration ? Number(ctl.duration.value) : undefined, aspect: ctl.aspect?.value });
-      lastSpec = r;
+    // Director Intelligence: (questions) → knowledge → structured spec → prompt compiled for this exact model.
+    // Nothing is generated here; "Generate now" goes through the normal paid-generation confirmation.
+    const renderResult = (r, { refine }) => {
       const specBox = h('textarea', { style: { minHeight: '160px', fontFamily: 'monospace', fontSize: '12px' } }, JSON.stringify(r.spec, null, 2));
       const promptOut = h('textarea', { style: { minHeight: '110px' } }, r.compiled.prompt);
-      const use = h('button', { class: 'btn sm primary' }, 'Use this prompt');
-      use.onclick = () => {
+      const use = () => {
         promptBox.value = promptOut.value;
         if (ctl.negative && r.compiled.negative) ctl.negative.value = r.compiled.negative;
         const s2 = r.compiled.settings;
         if (s2.aspect && ctl.aspect) ctl.aspect.value = s2.aspect;
         if (s2.size && ctl.size) ctl.size.value = s2.size;
         if (s2.duration && ctl.duration) ctl.duration.value = s2.duration;
-        updateEstimate(); toast('Prompt and settings filled in. Edit freely before generating.', 'ok');
+        updateEstimate();
       };
-      const recompile = h('button', { class: 'btn sm' }, 'Recompile edited spec');
+      const approve = h('button', { class: 'btn sm primary' }, 'Approve and use prompt');
+      approve.onclick = () => { use(); toast('Prompt and settings filled in. Edit freely before generating.', 'ok'); };
+      const genNow = h('button', { class: 'btn sm' }, 'Generate now');
+      genNow.onclick = () => { use(); go.click(); };
+      const recompile = h('button', { class: 'btn sm' }, 'Recompile edited choices');
       recompile.onclick = () => guard(recompile, async () => { const x = await api('POST', '/api/intelligence/compile', { spec: JSON.parse(specBox.value), model_id: modelSel.value }); promptOut.value = x.compiled.prompt; lastSpec = { ...lastSpec, spec: x.spec, compiled: x.compiled }; });
-      composed.replaceChildren(h('div', { class: 'stack-sm', style: { marginTop: '10px' } },
+      const change = h('input', { placeholder: 'e.g. make it evening lamp light, keep everything else' });
+      const changeBtn = h('button', { class: 'btn sm' }, 'Request change');
+      changeBtn.onclick = () => guard(changeBtn, async () => { if (!change.value.trim()) throw new Error('Say what to change'); await refine(r, { instruction: change.value }); });
+      const improve = h('button', { class: 'btn sm' }, 'Improve wording');
+      improve.onclick = () => guard(improve, () => refine(r, { improve: true }));
+      return h('div', { class: 'stack-sm', style: { marginTop: '10px' } },
         r.explanation ? h('div', { class: 'small' }, `Director: ${r.explanation}`) : null,
-        r.notes.map((n) => h('div', { class: 'tiny', style: { color: 'var(--warn)' } }, n)),
-        h('div', { class: 'chips', style: { flexWrap: 'wrap' } }, r.retrieval.domains.slice(0, 5).map((d) => chip(d.label))),
-        h('details', {}, h('summary', { class: 'tiny' }, `Knowledge used (${r.retrieval.entries.length}) · experts: ${r.experts.map((e) => e.label).join(', ')}`),
-          h('div', { class: 'tiny muted' }, r.retrieval.entries.map((e) => h('div', {}, `${e.title} (${e.kind}${e.source_title ? `, ${e.source_title}` : ''})`)))),
-        r.lint.length ? h('div', { class: 'tiny', style: { color: 'var(--warn)' } }, r.lint.map((l) => h('div', {}, `${l.expert}: ${l.message}`))) : null,
+        (r.notes || []).map((n) => h('div', { class: 'tiny', style: { color: 'var(--warn)' } }, n)),
+        h('div', { class: 'chips', style: { flexWrap: 'wrap' } }, (r.retrieval?.domains || []).slice(0, 5).map((d) => chip(d.label))),
+        r.retrieval ? h('details', {}, h('summary', { class: 'tiny' }, `Knowledge used (${r.retrieval.entries.length}) · experts: ${r.experts.map((e) => e.label).join(', ')}`),
+          h('div', { class: 'tiny muted' }, r.retrieval.entries.map((e) => h('div', {}, `${e.title} (${e.kind}${e.source_title ? `, ${e.source_title}` : ''})`)))) : null,
+        r.lint?.length ? h('div', { class: 'tiny', style: { color: 'var(--warn)' } }, r.lint.map((l) => h('div', {}, `${l.expert}: ${l.message}`))) : null,
         r.compiled.warnings.length ? h('div', { class: 'tiny muted' }, r.compiled.warnings.map((w) => h('div', {}, `Model: ${w}`))) : null,
         field(`Prompt compiled for ${r.compiled.model_name}`, promptOut), r.compiled.negative ? h('div', { class: 'tiny muted' }, `Negative: ${r.compiled.negative}`) : null,
-        h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } }, use, recompile),
-        h('details', {}, h('summary', { class: 'tiny' }, 'Structured spec (editable)'), specBox)));
+        h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } }, approve, genNow, improve),
+        h('div', { class: 'row', style: { gap: '6px' } }, change, changeBtn),
+        h('details', {}, h('summary', { class: 'tiny' }, 'Edit choices (structured spec)'), specBox, h('div', { style: { marginTop: '6px' } }, recompile)));
+    };
+    const bp = briefPanel({
+      pid, kind, request, getDirector: () => dirSel.value, getModel: () => modelSel.value,
+      getRefs: () => refs.map((x) => ({ url: x.url, role: x.role === 'face' ? 'identity' : x.role })),
+      getSeconds: () => (ctl.duration ? Number(ctl.duration.value) : undefined), getAspect: () => ctl.aspect?.value,
+      onResult: (r) => { lastSpec = r; }, renderResult,
     });
-    directorBox.replaceChildren(h('div', { class: 'card', style: { background: 'var(--bg2)', marginBottom: '10px' } }, field(`AI Director for ${kind === 'video' ? 'Video' : 'Image'} Studio`, dirSel), field('Ask the Director', request),
-      h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } }, compose, ask), notes, composed));
+    const compose = bp.start, composed = bp.out;
+    directorBox.replaceChildren(h('div', { class: 'card', style: { background: 'var(--bg2)', marginBottom: '10px' } }, field(`AI Director for ${kind === 'video' ? 'Video' : 'Image'} Studio`, dirSel), field('Ask the Director', request), bp.el,
+      h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', marginTop: '8px' } }, compose, ask), notes, composed));
     callInfo.replaceChildren(h('span', { class: 'chip gold' }, `"Write prompt" calls ${d?.label || 'the Director'}`), ' "Generate" calls only the generation model.');
   };
   modelSel.onchange = () => { renderControls(); updateEstimate(); drawMode(); };

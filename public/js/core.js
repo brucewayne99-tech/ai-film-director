@@ -230,7 +230,11 @@ export function selectCustom(options, value, placeholder = 'Type a value') {
   const txt = h('input', { placeholder, value: isCustom ? value : '', style: { marginTop: '6px', display: isCustom ? 'block' : 'none' } });
   const wrap = h('div', {}, sel, txt);
   sel.addEventListener('change', () => { txt.style.display = sel.value === '__custom' ? 'block' : 'none'; if (sel.value === '__custom') txt.focus(); });
-  Object.defineProperty(wrap, 'value', { get: () => (sel.value === '__custom' ? txt.value.trim() : sel.value) });
+  Object.defineProperty(wrap, 'value', {
+    get: () => (sel.value === '__custom' ? txt.value.trim() : sel.value),
+    // Setting a value (e.g. from a compiled prompt) picks the option, or Custom… with the text filled in.
+    set: (v) => { const k = known.includes(String(v)); sel.value = k ? String(v) : '__custom'; txt.value = k ? '' : String(v ?? ''); txt.style.display = k ? 'none' : 'block'; },
+  });
   Object.defineProperty(wrap, 'isCustom', { get: () => sel.value === '__custom' });
   wrap.addEventListener('input', () => wrap.dispatchEvent(new Event('change', { bubbles: true })));
   return wrap;
