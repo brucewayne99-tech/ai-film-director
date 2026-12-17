@@ -58,3 +58,12 @@ Generation for every model, the 403 root cause, Director capability tests, the p
 - ✅ Mocked end-to-end test of the Saudi morning story, including a failed clip, crash recovery and MP4 assembly.
 - 🧪 Full flow driven in headless Chromium against the local simulator, including in-browser MP4 assembly and verified completion.
 - ⏳ Real run with real credits: needs your approval and budget.
+
+## Adaptive photorealism and interactive direction (2026-12-17)
+- Done: knowledge pack v2 (photo categories, skin, lighting, camera/lens, anatomy; seeds into existing databases without touching edited entries).
+- Done: `src/knowledge/photo.js` picks category, camera, lens, distance, shutter and a physically plausible light for each scene, with a reason per choice; skin and body text follow framing and light and rotate wording per shot. A phone/selfie look is used only when asked.
+- Done: `src/knowledge/questions.js` and `POST /api/intelligence/brief` (free, no model call): Guided / Complete brief / Director's choice, scene-specific questions (bedroom, car, full body, close-up, motion), skip, "choose for me", several answers in one message, style-only "remember".
+- Done: owner answers are locked; compose sends them to the Director and re-applies them after. Creative summary marks each choice You / Director / Default. Improve wording keeps locked choices.
+- Done: Story to Film shots and references use the same engine.
+- Tests: `test/photoreal.test.js` (8 scenarios + Manual Mode + no paid calls), 102 total.
+- Not verified: real Grok answers and real images. Questions are rule-based, not written by Grok.

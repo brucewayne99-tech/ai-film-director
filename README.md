@@ -56,6 +56,9 @@ Settings → AI Directors → **+ Add model** → paste the exact model ID from 
 5. **History** shows everything you generated. If a file was not saved, open it and use **Retry download** or **Diagnose** (both free).
 6. **Settings → Limits** sets a daily spending limit.
 
+## Asking before writing (AI Director mode)
+In the Picture or Movie maker, choose how the Director works: **Ask first** (a few questions that matter for this scene, each skippable or "choose for me"), **Full brief** (no questions) or **You decide** (the Director chooses and explains). Before the prompt is final you see a short creative summary showing what you chose and what the Director chose. Manual mode is unchanged: your prompt is sent as written.
+
 ## Development
 
 `npm test` runs everything with a mocked iCreat and an in-memory D1 (`node:sqlite`). `npm run dev` serves the full app locally with simulated generations (password `local`). See `ROADMAP.md` for status. Third-party code: `public/vendor/mediabunny.min.mjs` (MPL-2.0, unmodified).
