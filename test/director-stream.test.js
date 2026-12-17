@@ -131,7 +131,9 @@ test('Look picker: offered as options, and the chosen look becomes the main char
   const look = LOOKS[2].text, body = BODIES[4].text;
   const p = await api('POST', '/api/productions', { project_id: data.project.id, story: 'A Saudi girl, 23, wakes up and drives to university.', target_seconds: 20, video_model: 'bytedance/seedance-2-0-fast', image_model: 'google/gemini-3-pro-image', policy: { cast: { look, body } } });
   const r = await api('POST', `/api/productions/${p.data.production.id}/plan`, {});
-  assert.equal(r.data.plan.characters[0].identity, look);
+  // The chosen look is kept word for word; the Saudi origin and the age the owner wrote are put in front of it.
+  assert.ok(r.data.plan.characters[0].identity.endsWith(look));
+  assert.match(r.data.plan.characters[0].identity, /^23-year-old Saudi Arabian woman/);
   assert.equal(r.data.plan.characters[0].body, body);
   assert.match(calls[0].body.messages[1].content, /MAIN CHARACTER LOOK/);
   assert.equal((await api('GET', '/api/looks')).data.looks.length, LOOKS.length);
@@ -175,4 +177,25 @@ test('Picture maker: "a beautiful Saudi girl" gets a Gulf look and flattering, p
   assert.match(s.subjects[0].skin_detail, /retouch|glow|luminous|dewy|radiant|complexion|flush/);
   assert.ok(impliedLook('a man in Riyadh') === null, 'men are not given these looks');
   assert.equal(impliedLook('a woman reading'), null, 'no look without a region or beauty request');
+});
+
+test('Saudi girl in Arabic: age kept (Arabic digits), origin named, young, understood without the Director', async () => {
+  const { ageFrom, impliedLook } = await import('../src/knowledge/looks.js');
+  const { draftSpec } = await import('../src/knowledge/spec.js');
+  const { compileSpec } = await import('../src/knowledge/compiler.js');
+  assert.equal(ageFrom('بنت سعودية جميلة بعمر ال ٢٣'), 23);
+  assert.equal(ageFrom('a Saudi girl, 25, at the beach'), 25);
+  assert.equal(ageFrom('girl aged 18'), 21);
+  const req = 'بنت سعودية جميلة بعمر ال ٢٣ سيلفي في غرفتها';
+  const il = impliedLook(req, 'x');
+  assert.equal(il.age, '23-year-old');
+  assert.match(il.text, /beautiful 23-year-old Saudi Arabian woman with Khaleeji Arab features, youthful/);
+  const s = draftSpec(req, { kind: 'image' });
+  assert.equal(s.subjects.length, 1, 'Arabic "بنت" is a person');
+  assert.equal(s.photography.category, 'front_selfie');
+  s.subjects[0].age = il.age; s.subjects[0].identity = { face: il.text };
+  const prompt = compileSpec(s, 'hy-image-3.5-preview-global').prompt;
+  assert.match(prompt, /of a strikingly beautiful 23-year-old Saudi/);
+  assert.doesNotMatch(prompt, /[\u0600-\u06ff]/, 'no Arabic text sent to the image model');
+  assert.doesNotMatch(prompt, /fine lines|wrinkle/);
 });

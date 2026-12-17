@@ -15,7 +15,7 @@ const MINOR = /\b(child|children|kid|kids|minor|teen|teenager|underage|schoolgir
 // JSON shape the Director is asked to return (also used in the system prompt).
 export const SPEC_SCHEMA = `{
   "intent": "one sentence: what the image/clip must achieve",
-  "subjects": [{ "name": "", "role": "main|secondary|background", "age": "adult age range, 21+",
+  "subjects": [{ "name": "", "role": "main|secondary|background", "age": "the exact age the owner gave (e.g. 23-year-old), else a specific adult age 21+",
     "identity": { "face": "", "eyes": "", "brows": "", "nose": "", "lips": "", "skin": "depth + undertone + texture", "hair": "", "marks": "", "body": "" },
     "styling": { "wardrobe": "", "makeup": "", "accessories": "" },
     "physique": { "height": "", "build": "", "shoulders": "", "waist": "", "hips": "", "legs": "", "hands": "", "feet": "", "footwear": "", "fit": "how the clothes fit", "posture": "" },
@@ -116,10 +116,11 @@ export function patchSpec(spec, patch, path = '') {
 export function draftSpec(request, { kind = 'image', aspect = '', direct = true } = {}) {
   const t = String(request || '');
   const low = t.toLowerCase();
-  const person = /\b(woman|man|girl|guy|person|she|he|her|him|lady|model|character|couple|student|driver)\b/i.test(t);
   const a = analyzeScene(t, null, { kind });
+  const person = a.person;
   const raw = {
-    intent: t.slice(0, 300),
+    // Arabic requests: the intent keeps the owner's words, but the prompt is built from the English fields below.
+    intent: /[\u0600-\u06ff]/.test(t) ? (a.person ? `${a.subject} ${a.selfie ? 'selfie ' : ''}${a.location ? `in a ${a.location}` : ''}`.trim() : (a.location || 'the scene')) : t.slice(0, 300),
     subjects: person ? [{ name: '', role: 'main', age: /young adult|young/.test(low) ? 'young adult, about 22–28' : 'adult', identity: {}, styling: {}, action: a.action || '' }] : [],
     environment: { location: a.location || '', time_of_day: a.time || '' },
     camera: {}, lighting: {}, color: {}, style: { medium: '', realism: [] },

@@ -21,7 +21,7 @@ import { retrieve, contextBlock, activePreferences } from '../knowledge/retrieve
 import { compileSpec, jobInput, modelProfile } from '../knowledge/compiler.js';
 import { analyzeScene, directPhotography } from '../knowledge/photo.js';
 import { getModes } from '../routes/studio.js';
-import { impliedLook } from '../knowledge/looks.js';
+import { impliedLook, regionalize } from '../knowledge/looks.js';
 import { loadProject } from '../lib/store.js';
 
 // The Director this project uses (Movie maker choice, else the project's), so every call goes to the same model.
@@ -191,11 +191,12 @@ export async function planProduction(env, db, id, opts = {}) {
   let lookNote = '';
   if (!cast?.look && Array.isArray(raw.characters) && raw.characters[0]) {
     const il = impliedLook(prod.story, prod.id);
+    if (il?.age) raw.characters[0].age = il.age;
     if (il?.look) { raw.characters[0].identity = il.text; lookNote = il.why; }
     else if (il?.prefix && !/beautiful/i.test(raw.characters[0].identity || '')) { raw.characters[0].identity = `${il.prefix}${raw.characters[0].identity || ''}`; lookNote = il.why; }
   }
   if (cast && Array.isArray(raw.characters) && raw.characters[0]) {
-    if (cast.look) raw.characters[0].identity = cast.look;
+    if (cast.look) raw.characters[0].identity = regionalize(cast.look, prod.story);
     if (cast.body) raw.characters[0].body = cast.body;
   }
   const r = await applyPlan(db, prod, raw, { replace: true });

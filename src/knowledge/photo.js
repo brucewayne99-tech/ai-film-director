@@ -87,8 +87,17 @@ function framingOf(t, spec) {
   return '';
 }
 
+// Arabic words the owner uses, mapped to the English words the rules below understand.
+const AR = [[/بنت|بنات|فتاة|امرأة|امراة|سيدة|صبية|عروس/, 'woman'], [/شب|رجل|ولد|شاب/, 'man'], [/سيلفي/, 'selfie'], [/مراي?ة|مرآة|مرايه/, 'mirror'],
+  [/غرفة نوم|غرفتها|غرفته|غرفة|تخت|سرير/, 'bedroom'], [/حمام/, 'bathroom'], [/مطبخ/, 'kitchen'], [/صالون|كنب|مجلس/, 'living room'], [/مكتب/, 'office'],
+  [/كافيه|كوفي|مقهى|مطعم/, 'cafe'], [/جيم|نادي/, 'gym'], [/سيارة|سياره|بالسيارة/, 'car'], [/بحر|شاطئ|شط/, 'beach'], [/صحراء|برية|بر\b/, 'desert'],
+  [/شارع|سوق|مول/, 'street'], [/ليل|بالليل|الليل/, 'night'], [/مغرب|غروب/, 'golden hour'], [/الصبح|صباح/, 'morning'], [/المسا|مساء/, 'evening'],
+  [/قريب|كلوز/, 'close-up'], [/كامل|من راسها لرجليها|فل بودي/, 'full body'], [/بتمشي|تمشي|ماشية/, 'walking'], [/بترقص|ترقص/, 'dancing']];
+const arToEn = (t) => { const s = String(t || ''); return /[\u0600-\u06ff]/.test(s) ? `${s} ${AR.filter(([re]) => re.test(s)).map(([, w]) => w).join(' ')}` : s; };
+
 export function analyzeScene(request, spec = null, { kind = 'image' } = {}) {
   const sub = spec?.subjects?.[0] || {};
+  request = arToEn(request);
   const t = low([request, spec?.intent, sub.action, sub.pose, spec?.environment?.location, spec?.environment?.time_of_day, spec?.lighting?.setup, spec?.style?.medium, spec?.camera?.lens, spec?.camera?.movement, spec?.video?.camera_motion].join(' \n '));
   const own = low(request);
   const beauty = BEAUTY_RE.test(`${request} ${sub.identity?.face || ''} ${sub.styling?.makeup || ''}`) || /\bglam\b/.test(low(sub.identity?.face));

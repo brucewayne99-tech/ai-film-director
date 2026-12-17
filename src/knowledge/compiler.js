@@ -73,7 +73,8 @@ function subjectText(s, i, refRoles, framing) {
     ? 'keep the exact face and identity from the reference'
     : join([id.face, id.eyes && `${id.eyes} eyes`.replace(/eyes eyes$/, 'eyes'), id.brows, id.nose, id.lips, id.skin, id.marks]);
   return join([
-    join([s.name, s.age && `${s.age}`], ', '),
+    // Age goes first so the image model does not age the person up; skipped when the look text already states it.
+    join([s.name, s.age && !/year-old|in her (early|mid|late) twenties/i.test(identity) && `${s.age}`], ', '),
     identity,
     id.hair && `hair: ${id.hair}`,
     id.body,
@@ -93,7 +94,7 @@ function proseForHy({ spec, subj, environment, camera, light, color, refLine, ph
   const cap = (t) => (t ? t[0].toUpperCase() + t.slice(1) : '');
   const medium = spec.style?.medium || 'photograph';
   const lead = subj.length
-    ? `A ${medium} of ${subj.map((x) => x.replace(/; /g, ', ').replace(/^adult\b/, 'an adult').replace(/^(young adult)/, 'a $1')).join(', and ')}${environment ? `, in ${environment}` : ''}.`
+    ? `A ${medium} of ${subj.map((x) => x.replace(/; /g, ', ').replace(/^adult\b/, 'an adult').replace(/^(young adult)/, 'a $1').replace(/^(strikingly|beautiful|young|\d+-year-old)\b/, 'a $1')).join(', and ')}${environment ? `, in ${environment}` : ''}.`
     : `A ${medium} of ${environment || spec.intent || 'the scene'}.`;
   const style = [spec.style?.aesthetic, ...(spec.style?.realism || []), ph.processing].filter(Boolean).join(', ');
   const good = [...new Set((spec.negatives || []).map((n) => POSITIVE[n]).filter(Boolean))];

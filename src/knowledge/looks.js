@@ -35,9 +35,45 @@ export const REGION_RE = /\b(saudi|gulf|khaleeji|khaleegi|emirati|kuwaiti|qatari
 export const FEMALE_RE = /\b(woman|women|girl|girls|lady|she|her|female|bride|wife)\b|بنت|بنات|فتاة|فتيات|امرأة|امراة|مرأة|سيدة|صبية|عروس|زوجة/i;
 export const BEAUTY_RE = /\b(beautiful|pretty|gorgeous|attractive|stunning|hot|sexy|cute|glamorous|elegant)\b|جميلة|جميله|حلوة|حلوه|حلوى|فاتنة|مثيرة|جذابة|كيوت|أنيقة|انيقة|فخمة/i;
 const HIJAB_RE = /hijab|shayla|niqab|veil|headscarf|محجبة|حجاب|شيلة|نقاب/i;
-const GULF_KEYS = ['gulf_glam', 'bronze', 'fair_elegant', 'striking', 'gulf_soft'];
+// Default Gulf look first (built from the style reference the owner sent on 2026-12-17: describes an aesthetic,
+// not a specific person); the other Gulf looks stay one tap away in the look picker.
+const GULF_DEFAULT = 'gulf_signature';
 
 LOOKS.push({ key: 'gulf_soft', label: 'Gulf soft glam', ar: 'خليجي ناعم', text: 'soft oval face with full cheeks, warm honey-tan skin with a luminous glow, large dark doe eyes with soft brown kohl and fluffy lashes, thick softly arched dark brows, small refined nose, full lips in a rosy-nude gloss, very long silky black hair with soft waves, Gulf-style soft glam makeup with gentle contour and highlight' });
+
+LOOKS.unshift({ key: 'gulf_signature', label: 'Gulf signature glam', ar: 'جمال خليجي (الافتراضي)', text: 'soft oval face with full youthful cheeks and defined cheekbones, warm golden-tan glowing skin, striking light hazel-green eyes with sharp black winged eyeliner and long full lashes, thick dark sculpted brows with a soft straight arch, small refined nose, full plump glossy rosy-nude lips, a tiny beauty mark on the cheek, jet-black hair in a loose low updo with soft face-framing strands, glowing Gulf-style glam makeup with warm bronze eyeshadow, soft contour and luminous highlight, delicate thin gold necklace' });
+
+// Age the owner wrote ("23", "٢٣", "بعمر ال ٢٣", "23-year-old"). Under 21 becomes 21: everyone is an adult.
+export function ageFrom(text) {
+  const t = String(text || '').replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0));
+  const m = t.match(/(?:\bage[d]?\s*|بعمر\s*(?:ال)?\s*|عمرها\s*|عمره\s*|عمر\s*(?:ال)?\s*)(\d{2})\b/i) || t.match(/\b(\d{2})\s*(?:-?\s*years?(?:-old)?|yo\b|y\/o|سنة|سنه|عام|سنين)/i)
+    || t.match(/(?:\b(?:woman|girl|lady|man|guy)\b|بنت|فتاة|امرأة|شب|شاب)[^.\d]{0,30}?,\s*(\d{2})\b/i);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return n < 21 ? 21 : n > 90 ? null : n;
+}
+
+// Who the owner named, in the words an image model understands (models default to a European face otherwise).
+export function regionPhrase(text) {
+  const t = String(text || '');
+  if (/saudi|riyadh|jeddah|سعودي|سعودية|سعوديه|نجدية|حجازية/i.test(t)) return 'Saudi Arabian woman with Khaleeji Arab features';
+  if (/emirati|dubai|اماراتي|إماراتي/i.test(t)) return 'Emirati woman with Khaleeji Arab features';
+  if (/kuwaiti|كويتي/i.test(t)) return 'Kuwaiti woman with Khaleeji Arab features';
+  if (/qatari|قطري/i.test(t)) return 'Qatari woman with Khaleeji Arab features';
+  if (/bahraini|بحريني/i.test(t)) return 'Bahraini woman with Khaleeji Arab features';
+  if (/omani|عماني/i.test(t)) return 'Omani woman with Khaleeji Arab features';
+  return 'Gulf Arab (Khaleeji) woman';
+}
+
+// Adds the region and a young age to a chosen look when the owner asked for a Gulf woman and the look text
+// does not say so already (picked looks describe features, not origin).
+export function regionalize(face, request) {
+  const f = String(face || '');
+  if (!f || !FEMALE_RE.test(request) || !REGION_RE.test(request) || /saudi|khaleeji|gulf|emirati|kuwaiti|qatari|bahraini|omani|\barab/i.test(f)) return f;
+  return `${BEAUTY_RE.test(request) ? 'strikingly beautiful ' : ''}${ageWords(request)} ${regionPhrase(request)}, ${f}`;
+}
+
+const ageWords = (t) => { const a = ageFrom(t); return a ? `${a}-year-old` : 'young'; };
 
 const hash = (t) => { let x = 2166136261; for (const c of String(t)) { x ^= c.charCodeAt(0); x = Math.imul(x, 16777619); } return x >>> 0; };
 
@@ -47,11 +83,12 @@ export function impliedLook(text, seed = '') {
   if (!FEMALE_RE.test(t)) return null;
   const region = REGION_RE.test(t), beauty = BEAUTY_RE.test(t);
   if (!region && !beauty) return null;
+  const n = ageFrom(t);
+  const age = n ? `${n}-year-old` : 'young adult in her early twenties';
   if (region) {
-    const keys = HIJAB_RE.test(t) ? ['hijabi_modern'] : GULF_KEYS;
-    const look = lookByKey(keys[hash(`${seed}|${t}`) % keys.length]);
-    const glam = /kohl/.test(look.text) ? '' : ', finished with Gulf-style glam: kohl-lined eyes, long lashes, sculpted brows and delicate gold jewelry';
-    return { look, text: `strikingly beautiful young woman, ${look.text}${glam}`, why: `You asked for a ${beauty ? 'beautiful ' : ''}Saudi/Gulf woman: the Director chose the "${look.label} · ${look.ar}" look. Change it any time with Change look.` };
+    const look = lookByKey(HIJAB_RE.test(t) ? 'hijabi_modern' : GULF_DEFAULT);
+    const glam = /kohl|liner/.test(look.text) ? '' : ', finished with Gulf-style glam: kohl-lined eyes, long lashes, sculpted brows and delicate gold jewelry';
+    return { look, age, text: `strikingly beautiful ${n ? `${n}-year-old` : 'young'} ${regionPhrase(t)}, youthful fresh face, ${look.text}${glam}`, why: `You asked for a ${beauty ? 'beautiful ' : ''}${/saudi|سعودي/i.test(t) ? 'Saudi' : 'Gulf'} woman${n ? ` aged ${n}` : ''}: the Director chose the "${look.label} · ${look.ar}" look. Change it any time with Change look.` };
   }
-  return { look: null, prefix: 'strikingly beautiful, ', why: 'You asked for a beautiful woman: flattering beauty styling and light.' };
+  return { look: null, age, prefix: `strikingly beautiful ${n ? `${n}-year-old` : 'young'} woman, youthful fresh face, `, why: 'You asked for a beautiful woman: flattering beauty styling and light.' };
 }
