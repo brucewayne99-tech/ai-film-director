@@ -1,6 +1,6 @@
 # Studio V2 roadmap (living document)
 
-Last updated 2026-12-16. Branch `studio-v2` only; `main` is never touched.
+Last updated 2026-12-17. Branch `studio-v2` only; `main` is never touched.
 Legend: ✅ done and tested here · 🧪 done, tested only with the simulator or locally · ⏳ waiting for the owner · ⬜ not started.
 
 ## Phase 0: stabilize downloads (403 "store_failed")
@@ -43,3 +43,18 @@ Legend: ✅ done and tested here · 🧪 done, tested only with the simulator or
 
 ## Not verified against real iCreat (needs credits or the owner)
 Generation for every model, the 403 root cause, Director capability tests, the price estimates versus real charges.
+
+## Director Intelligence (2026-12-17)
+- ✅ Knowledge library in D1 (migration v4): 112 built-in entries in 10 domains, 64 cited sources, kinds fact / convention / aesthetic / suggestion, confidence, review states, full version history; updates never overwrite owner edits.
+- ✅ Retrieval in the Worker (BM25 + synonyms + domain classifier), no paid embeddings. Benchmark A–E: all expected domains and 15/15 expected entries retrieved (`node scripts/benchmark.mjs`).
+- ✅ Structured creative spec, targeted revision, per-model compiler using only catalog-documented capabilities. Manual Mode never calls it.
+- ✅ Expertise modules (11 checklists in one Director call), Visual Critic (verified file checks vs unverified visual requirements; optional owner-triggered vision review), feedback with preference suggestions, visual reference library with license and explicit identity role, research ingest (robots.txt, drafts only).
+- 🧪 Screens: Director Intelligence section; "Compose with Director Intelligence" and 👍/👎 in the makers. Checked in headless Chromium at 360/412/1280.
+- ⏳ Not yet run against the real Grok Director or real generations (needs a short paid test you approve).
+
+## Story to Film autopilot (2026-12-17)
+- ✅ Plan from a story (Director), shot director, duration director within model limits, required references, dependency graph.
+- ✅ Reference gallery workflow, budgets and approvals, idempotent orchestrator with retries, recovery and budget holds, clip review/replace/takes, QC, completion only after the stored MP4 is read back.
+- ✅ Mocked end-to-end test of the Saudi morning story, including a failed clip, crash recovery and MP4 assembly.
+- 🧪 Full flow driven in headless Chromium against the local simulator, including in-browser MP4 assembly and verified completion.
+- ⏳ Real run with real credits: needs your approval and budget.

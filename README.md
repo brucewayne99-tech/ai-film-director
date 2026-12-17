@@ -18,6 +18,10 @@ A private, mobile-first film production studio on Cloudflare Workers. You descri
 | **Makers** | Movie Maker, Picture Maker and Character Maker: searchable model picker with verification and price, preset chips, daily spending limit. |
 | **Studio** | Project workspace (Plan & Director, Episodes, Cast, Shots, Timeline, Audio, Assets). |
 
+## Director Intelligence and Story to Film
+- **Director Intelligence** (menu): the Studio's knowledge library with sources, your visual references, model knowledge, your preferences and feedback. In AI Director mode, "Compose with Director Intelligence" turns your request into a structured spec and a prompt written for the exact model. Manual mode still sends your prompt unchanged.
+- **Story to Film** (project tab): write a story idea, the Director plans scenes and shots, you approve each reference image, approve a budget, and the Studio produces, checks and joins the clips into one MP4. Every paid step asks first.
+
 ## Verification status
 
 | Level | Scope |
