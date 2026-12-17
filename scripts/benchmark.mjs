@@ -9,7 +9,7 @@ import { compileSpec } from '../src/knowledge/compiler.js';
 import { selectExperts, lintSpec } from '../src/knowledge/experts.js';
 
 const CASES = [
-  { id: 'A', kind: 'image', q: 'A realistic young adult Saudi woman with a Gulf aesthetic', expect: ['Nationality is not a face', 'Abaya styles', 'Natural skin texture'], domains: ['character', 'culture'] },
+  { id: 'A', kind: 'image', q: 'A realistic young adult Saudi woman with a Gulf aesthetic', expect: ['Nationality alone does not fix one face', 'Abaya styles', 'Natural skin texture'], domains: ['character', 'culture'] },
   { id: 'B', kind: 'image', q: 'A smartphone selfie of a woman in her bedroom', expect: ['Authentic selfie', 'Smartphone and UGC look', 'Bedroom dressing'], domains: ['photography', 'locations'] },
   { id: 'C', kind: 'image', q: 'A Saudi university campus environment', expect: ['Saudi university environments', 'Campus exteriors', 'Lecture hall dressing'], domains: ['locations', 'culture'] },
   { id: 'D', kind: 'image', q: 'A cinematic close-up portrait at golden hour', expect: ['Portrait lenses (85–135 mm)', 'Golden hour and blue hour', 'Film aesthetics'], domains: ['photography', 'lighting'] },

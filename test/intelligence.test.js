@@ -51,7 +51,7 @@ test('Retrieval benchmark A–E returns relevant domains and entries', async () 
   const env = await db();
   const top = async (q, kind = 'image') => (await retrieve(env.DB, q, { kind })).entries.map((e) => e.title);
   const A = await top('A realistic young adult Saudi woman with a Gulf aesthetic');
-  assert.ok(A.includes('Nationality is not a face'), A.join(' | '));
+  assert.ok(A.includes('Nationality alone does not fix one face'), A.join(' | '));
   assert.ok(A.includes('Abaya styles'));
   assert.ok(!A.includes("Gulf men's everyday dress") || A.indexOf("Gulf men's everyday dress") > 5, 'men\'s dress is not a top match for a woman');
   const B = await top('smartphone selfie in her bedroom');
@@ -150,7 +150,7 @@ test('Compose: Manual mode refuses; Director mode retrieves knowledge, sends it 
   assert.equal(res.status, 200, JSON.stringify(res.data));
   const chat = calls.find((c) => c.url.endsWith('chat/completions'));
   assert.match(chat.body.messages[1].content, /STUDIO KNOWLEDGE/);
-  assert.match(chat.body.messages[1].content, /Nationality is not a face/);
+  assert.match(chat.body.messages[1].content, /Nationality alone does not fix one face/);
   assert.match(chat.body.messages[0].content, /Cultural Visual Researcher/);
   assert.equal(res.data.spec.subjects[0].age, '21+ adult', 'minor age corrected');
   assert.ok(res.data.compiled.prompt.length > 50);

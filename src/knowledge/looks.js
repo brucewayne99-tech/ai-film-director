@@ -26,3 +26,32 @@ export const lookByKey = (k) => LOOKS.find((l) => l.key === k) || null;
 export const bodyByKey = (k) => BODIES.find((b) => b.key === k) || null;
 // Option label shown in pickers and accepted back as an answer.
 export const optionLabel = (o) => `${o.label} · ${o.ar}`;
+
+// ---- Regional beauty aesthetic (owner's standing direction, 2026-12-17) ------------------------------------
+// The owner asked that "a beautiful Saudi girl" or "Gulf beauty" be understood without describing it. When the
+// request names a Gulf/Saudi woman and gives no look, the Director picks one of several Gulf-aesthetic looks
+// (rotated so every film is not the same face) and says so; the owner can change it with "Change look".
+export const REGION_RE = /\b(saudi|gulf|khaleeji|khaleegi|emirati|kuwaiti|qatari|bahraini|omani|riyadh|jeddah|dubai)\b|سعودي|سعودية|سعوديه|خليجي|خليجية|خليجيه|اماراتي|إماراتي|كويتي|قطري|بحريني|عماني|نجدية|حجازية/i;
+export const FEMALE_RE = /\b(woman|women|girl|girls|lady|she|her|female|bride|wife)\b|بنت|بنات|فتاة|فتيات|امرأة|امراة|مرأة|سيدة|صبية|عروس|زوجة/i;
+export const BEAUTY_RE = /\b(beautiful|pretty|gorgeous|attractive|stunning|hot|sexy|cute|glamorous|elegant)\b|جميلة|جميله|حلوة|حلوه|حلوى|فاتنة|مثيرة|جذابة|كيوت|أنيقة|انيقة|فخمة/i;
+const HIJAB_RE = /hijab|shayla|niqab|veil|headscarf|محجبة|حجاب|شيلة|نقاب/i;
+const GULF_KEYS = ['gulf_glam', 'bronze', 'fair_elegant', 'striking', 'gulf_soft'];
+
+LOOKS.push({ key: 'gulf_soft', label: 'Gulf soft glam', ar: 'خليجي ناعم', text: 'soft oval face with full cheeks, warm honey-tan skin with a luminous glow, large dark doe eyes with soft brown kohl and fluffy lashes, thick softly arched dark brows, small refined nose, full lips in a rosy-nude gloss, very long silky black hair with soft waves, Gulf-style soft glam makeup with gentle contour and highlight' });
+
+const hash = (t) => { let x = 2166136261; for (const c of String(t)) { x ^= c.charCodeAt(0); x = Math.imul(x, 16777619); } return x >>> 0; };
+
+// What the request implies about the main woman's look. Returns null when nothing applies.
+export function impliedLook(text, seed = '') {
+  const t = String(text || '');
+  if (!FEMALE_RE.test(t)) return null;
+  const region = REGION_RE.test(t), beauty = BEAUTY_RE.test(t);
+  if (!region && !beauty) return null;
+  if (region) {
+    const keys = HIJAB_RE.test(t) ? ['hijabi_modern'] : GULF_KEYS;
+    const look = lookByKey(keys[hash(`${seed}|${t}`) % keys.length]);
+    const glam = /kohl/.test(look.text) ? '' : ', finished with Gulf-style glam: kohl-lined eyes, long lashes, sculpted brows and delicate gold jewelry';
+    return { look, text: `strikingly beautiful young woman, ${look.text}${glam}`, why: `You asked for a ${beauty ? 'beautiful ' : ''}Saudi/Gulf woman: the Director chose the "${look.label} · ${look.ar}" look. Change it any time with Change look.` };
+  }
+  return { look: null, prefix: 'strikingly beautiful, ', why: 'You asked for a beautiful woman: flattering beauty styling and light.' };
+}

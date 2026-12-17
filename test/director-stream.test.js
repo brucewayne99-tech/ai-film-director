@@ -136,3 +136,43 @@ test('Look picker: offered as options, and the chosen look becomes the main char
   assert.match(calls[0].body.messages[1].content, /MAIN CHARACTER LOOK/);
   assert.equal((await api('GET', '/api/looks')).data.looks.length, LOOKS.length);
 });
+
+test('"بنت سعودية حلوة" is understood: Gulf-aesthetic look, beauty styling, and Revise still works when the Director is down', async (t) => {
+  const env = makeEnv();
+  const api = client(env, await signIn(env));
+  let down = false;
+  mockICreat(t, {
+    [`${API}chat/completions`]: () => (down ? new Response('error code: 502', { status: 502 }) : { choices: [{ message: { content: JSON.stringify({ plan: PLAN }) } }] }),
+  });
+  const { data } = await api('POST', '/api/projects', { title: 'S' });
+  const p = await api('POST', '/api/productions', { project_id: data.project.id, story: 'بنت سعودية حلوة بعمر ٢٣ تصحى من النوم وتروح الجامعة', target_seconds: 20, video_model: 'bytedance/seedance-2-0-fast', image_model: 'google/gemini-3-pro-image' });
+  const id = p.data.production.id;
+  const r = await api('POST', `/api/productions/${id}/plan`, {});
+  assert.match(r.data.plan.characters[0].identity, /strikingly beautiful.*(kohl|glow|brows)/);
+  assert.ok(r.data.events.some((e) => /Gulf|Change look/.test(e.message)));
+  const face = r.data.refs.find((x) => x.kind === 'face');
+  down = true;
+  const rev = await api('POST', `/api/productions/${id}/references/${face.id}`, { action: 'revise', instruction: 'make her smile softly' });
+  assert.equal(rev.status, 200, JSON.stringify(rev.data));
+  assert.equal(rev.data.fallback, true);
+  const room = r.data.refs.find((x) => x.kind === 'location');
+  const rev2 = await api('POST', `/api/productions/${id}/references/${room.id}`, { action: 'revise', instruction: 'make it a girly room' });
+  assert.equal(rev2.status, 200);
+  assert.match(JSON.stringify(rev2.data.refs.find((x) => x.id === room.id).spec), /girly room/);
+});
+
+test('Picture maker: "a beautiful Saudi girl" gets a Gulf look and flattering, polished skin (not raw texture)', async () => {
+  const { draftSpec } = await import('../src/knowledge/spec.js');
+  const { applyAnswers } = await import('../src/knowledge/questions.js');
+  const { impliedLook } = await import('../src/knowledge/looks.js');
+  const { analyzeScene, directPhotography } = await import('../src/knowledge/photo.js');
+  const req = 'close-up portrait of a beautiful Saudi girl';
+  const base = applyAnswers(draftSpec(req, { direct: false }), {}, { request: req }).spec;
+  base.subjects[0].identity.face = impliedLook(req, req).text;
+  const s = directPhotography(base, analyzeScene(req, base), { seed: req }).spec;
+  assert.match(s.subjects[0].identity.face, /kohl|glow|lashes/);
+  assert.doesNotMatch(s.subjects[0].skin_detail, /redness|capillaries|unevenness/);
+  assert.match(s.subjects[0].skin_detail, /retouch|glow|luminous|dewy|radiant|complexion|flush/);
+  assert.ok(impliedLook('a man in Riyadh') === null, 'men are not given these looks');
+  assert.equal(impliedLook('a woman reading'), null, 'no look without a region or beauty request');
+});

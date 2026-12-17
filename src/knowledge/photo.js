@@ -5,6 +5,8 @@
 // Deterministic and free: no model calls. The Director (Grok) may fill fields first; this pass completes and
 // sanity-checks them. Knowledge entries with the same names live in packs-photo.js.
 
+import { BEAUTY_RE } from './looks.js';
+
 const low = (s) => String(s || '').toLowerCase();
 const has = (re, t) => re.test(t);
 const hash = (s) => { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
@@ -89,6 +91,7 @@ export function analyzeScene(request, spec = null, { kind = 'image' } = {}) {
   const sub = spec?.subjects?.[0] || {};
   const t = low([request, spec?.intent, sub.action, sub.pose, spec?.environment?.location, spec?.environment?.time_of_day, spec?.lighting?.setup, spec?.style?.medium, spec?.camera?.lens, spec?.camera?.movement, spec?.video?.camera_motion].join(' \n '));
   const own = low(request);
+  const beauty = BEAUTY_RE.test(`${request} ${sub.identity?.face || ''} ${sub.styling?.makeup || ''}`) || /\bglam\b/.test(low(sub.identity?.face));
   const person = Boolean(spec?.subjects?.length) || PERSON.test(t);
   const product = !person && PRODUCT.test(t);
   const loc = LOCATIONS.find(([, re]) => re.test(t));
@@ -121,7 +124,7 @@ export function analyzeScene(request, spec = null, { kind = 'image' } = {}) {
     subject: person ? (sub.name || (t.match(/\b(woman|man|lady|girl|guy|couple|student|driver|athlete)\b/) || ['person'])[0]) : product ? 'product' : 'place',
     action, location: loc ? loc[0] : '', setting: loc ? loc[2] : '', time, framing,
     motion: { subject: fast ? 'fast' : moving ? 'slow' : 'still', camera: kind === 'video' ? (low(spec?.camera?.movement || spec?.video?.camera_motion) || 'to decide') : 'still' },
-    selfie: /selfie/.test(t), mirror: /mirror/.test(t), explicit, impliedLight: implied, consistency,
+    selfie: /selfie/.test(t), mirror: /mirror/.test(t), beauty, explicit, impliedLight: implied, consistency,
   };
 }
 
@@ -289,6 +292,7 @@ export function chooseLighting(a, cat) {
     if (t === 'midday') return pick('direct_sun', 'Midday sun is high and hard.');
     return pick('diffused_sun', 'Soft daylight unless the owner wants hard sun.');
   }
+  if ((cat === 'portrait' || cat === 'editorial') && a.beauty && ['close', 'medium-close', 'detail'].includes(a.framing)) return pick('butterfly', 'Beauty light: flattering, sculpts the cheekbones.');
   if (cat === 'portrait' || cat === 'editorial') return pick('studio', 'A portrait without a location reads as a studio portrait.');
   if (night) return pick('low_light', 'Night with no named place: a single weak source.');
   return pick('indoor_ambient', 'No location given: soft everyday light.');
@@ -299,6 +303,8 @@ export function chooseLighting(a, cat) {
 const SKIN_CLOSE = ['fine pores across the nose and inner cheeks', 'faint vellus hair along the jaw catching the light', 'slight natural redness around the nostrils and cheeks', 'finer, thinner texture on the eyelids', 'tiny creases at the lower lids when the face moves', 'subtle tone unevenness around the mouth and chin', 'faint visible capillaries at the sides of the nose'];
 const SKIN_MED = ['skin texture readable on the cheeks and forehead', 'natural tone variation between forehead, cheeks and neck', 'neck and face in the same tone', 'soft natural sheen on the forehead and nose', 'slightly warmer color on the ears and cheeks'];
 const SKIN_FULL = ['face, neck, arms and hands in one consistent tone', 'natural creases at the knuckles and elbows', 'fine hair on the forearms visible in the light', 'slightly different tone on sun-exposed arms', 'real skin folds where the body bends'];
+// Beauty requests: flattering and polished, still real skin (never plastic or airbrushed).
+const SKIN_BEAUTY = ['smooth even complexion with fine natural texture still visible up close', 'healthy luminous glow on the cheekbones and nose bridge', 'soft dewy highlights', 'flawless-looking but real skin with tiny pores visible at the nose', 'warm radiant undertone', 'soft natural flush on the cheeks'];
 const SKIN_WIDE = ['face, neck, arms and hands in one consistent tone', 'real skin with natural texture and no airbrushed sheen'];
 const SKIN_LIGHT = {
   direct_sun: 'small bright specular highlights on the forehead and nose bridge, texture emphasized by the hard sun',
@@ -321,8 +327,13 @@ const SKIN_LIGHT = {
 
 function ageNum(age) { const n = Number((String(age || '').match(/\d+/) || [])[0]); return n || null; }
 
-export function skinDescription(subject = {}, { framing = 'medium', light = '', category = '', seed = '' } = {}) {
+export function skinDescription(subject = {}, { framing = 'medium', light = '', category = '', seed = '', beauty = false } = {}) {
   const h = hash(`${seed}|${subject.name || ''}|${framing}|${light}`);
+  if (beauty) {
+    const n = framing === 'wide' ? 1 : framing === 'full' ? 2 : 3;
+    const picks = [...new Set(Array.from({ length: n }, (_, i) => SKIN_BEAUTY[(h + i * 2) % SKIN_BEAUTY.length]))];
+    return [...picks, CATEGORIES[category]?.phone ? 'phone processing without a beauty filter' : 'polished beauty retouch that keeps fine skin texture'].join(', ');
+  }
   const pool = framing === 'close' || framing === 'detail' || framing === 'medium-close' ? SKIN_CLOSE : framing === 'medium' ? SKIN_MED : framing === 'wide' ? SKIN_WIDE : SKIN_FULL;
   const n = pool === SKIN_CLOSE ? 3 : pool === SKIN_WIDE ? 1 : 2;
   const picks = [];
@@ -436,7 +447,7 @@ export function directPhotography(spec0, analysis, { locks = [], seed = '' } = {
   (spec.subjects || []).forEach((s, i) => {
     const p = `subjects.${i}.skin_detail`;
     if (!s.skin_detail && !locked(p)) {
-      s.skin_detail = skinDescription(s, { framing, light: lc.key, category: pc.key, seed: `${seed}:${i}` });
+      s.skin_detail = skinDescription(s, { framing, light: lc.key, category: pc.key, seed: `${seed}:${i}`, beauty: a.beauty });
       decisions.push({ path: p, label: 'Skin', value: s.skin_detail, why: 'Chosen for this framing and light.', by: 'director' });
     }
   });

@@ -17,12 +17,14 @@ import { retrieve, retrieveRefs, activePreferences, contextBlock } from './retri
 import { SPEC_SCHEMA, normalizeSpec, patchSpec, draftSpec } from './spec.js';
 import { compileSpec } from './compiler.js';
 import { selectExperts, expertsPrompt, lintSpec } from './experts.js';
-import { analyzeScene, directPhotography } from './photo.js';
+import { analyzeScene, directPhotography, isLocked } from './photo.js';
+import { impliedLook } from './looks.js';
 import { detectMode, planQuestions, applyAnswers, ownerBlock, rememberable, creativeSummary, publicAnalysis, parseReply } from './questions.js';
 import { savePreference } from './feedback.js';
 
 const CONTRACT = (experts) => `## Your job now
 Turn the owner's request into a structured creative specification. Use the retrieved Studio knowledge where it fits, respect the owner's preferences, keep every requirement the owner stated, and do not invent facial features from nationality or ethnicity: use the owner's description or the identity references. All people are adults (21+).
+When the owner asks for a Saudi or Gulf woman (or a beautiful one) without describing her, the Studio supplies a Gulf-aesthetic look; keep it and make the whole image flattering and glamorous rather than plain.
 Use a project character's appearance only when the request or the owner's choices name that character; an unnamed or new person is a new character and must not borrow anyone else's looks.
 Choose the photographic approach for THIS scene (who holds the camera, lens, distance, light source that is physically possible at this place and time). Never default to a smartphone or selfie look unless the owner asked for it. Only name camera settings that change the picture. Describe skin by what this framing and light reveal, without repeating stock phrases, and never as airbrushed or flawless when realism is wanted.
 
@@ -128,8 +130,20 @@ export async function compose(env, db, body, opts = {}) {
   }
   // Owner choices are applied last-but-one and locked; the photography engine then fills only open fields.
   const applied = applyAnswers(spec, answers, { request, kind, characters });
+  // Owner's standing direction: "a (beautiful) Saudi/Gulf woman" gets one of the Gulf-aesthetic looks unless the
+  // owner chose or described the face. Shown in the summary as the Director's choice so it is easy to change.
+  const il = impliedLook(request, request);
+  const lookDecisions = [];
+  if (il && !isLocked(applied.locks, 'subjects.0.identity.face') && !(applied.spec.subjects?.[0]?.name && characters.includes(applied.spec.subjects[0].name))) {
+    if (!applied.spec.subjects.length) applied.spec.subjects.push(normalizeSpec({ subjects: [{ age: 'young adult woman, about 23' }] }, { kind }).spec.subjects[0]);
+    const s0 = applied.spec.subjects[0];
+    if (il.look) s0.identity = { ...s0.identity, face: il.text, eyes: '', brows: '', nose: '', lips: '', hair: s0.identity?.hair && isLocked(applied.locks, 'subjects.0.identity.hair') ? s0.identity.hair : '' };
+    else if (!/beautiful/i.test(s0.identity?.face || '')) s0.identity = { ...s0.identity, face: `${il.prefix}${s0.identity?.face || ''}` };
+    lookDecisions.push({ path: 'subjects.0.identity.face', label: 'Look', value: s0.identity.face, why: il.why, by: 'director' });
+  }
   const analysis = analyzeScene(request, applied.spec, { kind });
   const dp = directPhotography(applied.spec, analysis, { locks: applied.locks, seed: request });
+  dp.decisions.unshift(...lookDecisions);
   spec = dp.spec;
   const summary = creativeSummary(spec, { decisions: dp.decisions, source: offline ? 'draft' : 'director' });
   const remembered = [];

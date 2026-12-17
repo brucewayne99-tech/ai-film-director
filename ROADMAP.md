@@ -67,3 +67,4 @@ Generation for every model, the 403 root cause, Director capability tests, the p
 - Done: Story to Film shots and references use the same engine.
 - Tests: `test/photoreal.test.js` (8 scenarios + Manual Mode + no paid calls), 102 total.
 - Not verified: real Grok answers and real images. Questions are rule-based, not written by Grok.
+- 2026-12-17 owner direction: "a (beautiful) Saudi/Gulf woman" without a described look gets one of the Studio's Gulf-aesthetic looks (`src/knowledge/looks.js`, rotated per film, owner can change it), with beauty styling and polished skin. Arabic requests are understood. Revise falls back to the owner's words when the Director does not answer.

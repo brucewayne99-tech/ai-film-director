@@ -21,7 +21,15 @@ import { retrieve, contextBlock, activePreferences } from '../knowledge/retrieve
 import { compileSpec, jobInput, modelProfile } from '../knowledge/compiler.js';
 import { analyzeScene, directPhotography } from '../knowledge/photo.js';
 import { getModes } from '../routes/studio.js';
+import { impliedLook } from '../knowledge/looks.js';
 import { loadProject } from '../lib/store.js';
+
+// The Director this project uses (Movie maker choice, else the project's), so every call goes to the same model.
+async function projectDirector(db, prod) {
+  const modes = await getModes(db, prod.project_id).catch(() => null);
+  const p = await first(db, 'SELECT director_model FROM projects WHERE id = ?', prod.project_id).catch(() => null);
+  return getDirector(db, modes?.directors?.video || p?.director_model || null);
+}
 
 // Same adaptive photography engine as the Studio: fills camera, light, skin and body detail the plan left open,
 // per shot, so each shot gets its own plausible setup and skin wording does not repeat.
@@ -137,6 +145,7 @@ function pickPolicy(p) {
 
 const PLAN_CONTRACT = (experts) => `## Your job now
 You are directing a short film from the owner's story idea. Produce a complete production plan: characters (adults, 21+), each character's wardrobe per scene, locations with layout and set dressing, key props, scenes, and a shot list in story order.
+The owner may write in Arabic: understand it, and write the plan in English except names. When the owner asks for a Saudi/Gulf woman or a beautiful woman without describing her, make her glamorous and beautiful (the Studio applies a Gulf-aesthetic look to the main character), and keep wardrobe, makeup and settings polished and flattering.
 Choose each shot's size, angle, movement, lens, lighting and composition to serve the story; one main action per shot; give each shot an importance (1 minor, 2 normal, 3 key beat) and a transition.
 Describe faces only from the owner's words or in neutral, specific terms; never derive features from nationality or ethnicity. Use culture for wardrobe, places and objects.
 ## Expert checklist
@@ -176,13 +185,21 @@ export async function planProduction(env, db, id, opts = {}) {
     explanation = String(out?.explanation || '').slice(0, 800);
   }
   if (!raw || !Array.isArray(raw.shots) || !raw.shots.length) throw bad('The Director did not return a shot list', 502);
-  // The owner's look is applied to the main character exactly, whatever the Director wrote.
+  // The owner's look is applied to the main character exactly, whatever the Director wrote. Without one, a request
+  // for a (beautiful) Saudi/Gulf woman gets one of the Gulf-aesthetic looks (the owner's standing direction).
   const cast = prod.policy.cast;
+  let lookNote = '';
+  if (!cast?.look && Array.isArray(raw.characters) && raw.characters[0]) {
+    const il = impliedLook(prod.story, prod.id);
+    if (il?.look) { raw.characters[0].identity = il.text; lookNote = il.why; }
+    else if (il?.prefix && !/beautiful/i.test(raw.characters[0].identity || '')) { raw.characters[0].identity = `${il.prefix}${raw.characters[0].identity || ''}`; lookNote = il.why; }
+  }
   if (cast && Array.isArray(raw.characters) && raw.characters[0]) {
     if (cast.look) raw.characters[0].identity = cast.look;
     if (cast.body) raw.characters[0].body = cast.body;
   }
   const r = await applyPlan(db, prod, raw, { replace: true });
+  if (lookNote) await event(db, id, 'look', lookNote);
   await event(db, id, 'planned', `Plan ready: ${r.plan.scenes.length} scenes, ${r.plan.shots.filter((s) => !s.skipped).length} shots, ${r.refsNeeded} references.`, { notes: r.notes });
   return { ...(await view(db, id)), explanation, planNotes: r.notes, shotReasons: r.reasons };
 }
@@ -394,23 +411,36 @@ export async function refAction(env, db, id, refId, body, opts = {}) {
     await run(db, "UPDATE production_refs SET prompt = ?, status = CASE WHEN status IN ('generating') THEN status ELSE 'pending' END, job_id = CASE WHEN status = 'generating' THEN job_id ELSE job_id END, updated_at = ? WHERE id = ?", str(body.prompt, 6000), t, ref.id);
   } else if (action === 'revise') {
     // Targeted revision: only the fields the Director (or the owner) returns change.
-    const spec = parse(ref.spec, {});
-    let patch = body.patch;
+    const spec = parse(ref.spec, null) || refSpec(prod.plan, { ...ref, depends_on: parse(ref.depends_on, []) }, []);
+    let patch = body.patch, fallback = false;
     if (!patch) {
       if (!body.instruction) throw bad('Say what to change');
       if (opts.patcher) patch = opts.patcher(spec, body.instruction);
       else {
-        const d = await getDirector(db, null);
-        const res = await directorCall(icreat(env), d, 'Return only the fields of the image specification that must change, as {"patch": {...}}. Leave everything else out.', [{ role: 'user', content: `SPEC:\n${JSON.stringify(spec)}\n\nCHANGE:\n${str(body.instruction, 1000)}` }], { strategy: 'text' });
-        await recordUsage(db, prod.project_id, d, 'production_revise', res.usage).catch(() => {});
-        patch = res.read()?.patch;
+        try {
+          const d = await projectDirector(db, prod);
+          const res = await directorCall(icreat(env), d, 'Return only the fields of the image specification that must change, as {"patch": {...}}. Leave everything else out. The owner may write in Arabic; write the changed fields in English.', [{ role: 'user', content: `SPEC:\n${JSON.stringify(spec)}\n\nCHANGE:\n${str(body.instruction, 1000)}` }], { strategy: 'text' });
+          await recordUsage(db, prod.project_id, d, 'production_revise', res.usage).catch(() => {});
+          patch = res.read()?.patch;
+        } catch (e) {
+          if (!(e.status >= 500 || e.status === 0)) throw e;
+        }
+        // The Director did not answer (or returned nothing usable): the owner's words go into the description
+        // directly, so the change still happens on the next take.
+        if (!patch || typeof patch !== 'object' || !Object.keys(patch).length) {
+          const words = str(body.instruction, 600);
+          patch = ['location', 'prop'].includes(ref.kind)
+            ? { environment: { set_dressing: [spec.environment?.set_dressing, words].filter(Boolean).join('; ') } }
+            : { subjects: (spec.subjects?.length ? spec.subjects : [{}]).map((s0, i) => (i ? s0 : { ...s0, styling: { ...(s0.styling || {}), accessories: [s0.styling?.accessories, words].filter(Boolean).join('; ') } })) };
+          fallback = true;
+        }
       }
     }
     if (!patch || typeof patch !== 'object') throw bad('No change was produced', 502);
     const { spec: next, changed } = patchSpec(spec, patch);
     await run(db, "UPDATE production_refs SET spec = ?, prompt = NULL, note = ?, status = CASE WHEN status = 'generating' THEN status ELSE 'pending' END, updated_at = ? WHERE id = ?", JSON.stringify(next), `Revised: ${changed.join(', ')}`, t, ref.id);
-    await event(db, id, 'revise', `${ref.label}: revised ${changed.join(', ') || 'nothing'}.`);
-    return { ...(await view(db, id)), changed };
+    await event(db, id, 'revise', `${ref.label}: revised ${changed.join(', ') || 'nothing'}${fallback ? ' (the Director did not answer, so your words were added directly)' : ''}.`);
+    return { ...(await view(db, id)), changed, fallback };
   } else if (action === 'use_asset') {
     // The owner supplies their own image (uploaded or from history) instead of generating one.
     const asset = await first(db, 'SELECT * FROM assets WHERE id = ?', str(body.asset_id, 40));
@@ -624,7 +654,7 @@ export async function shotAction(env, db, id, shotId, body, origin, opts = {}) {
       const base = { action: data.action, shot_size: data.shot_size, movement: data.movement, angle: data.angle, lens: data.lens, lighting: data.lighting, composition: data.composition };
       let patch = opts.patcher ? opts.patcher(base, body.instruction) : null;
       if (!patch) {
-        const d = await getDirector(db, null);
+        const d = await projectDirector(db, prod);
         const res = await directorCall(icreat(env), d, 'Return only the shot fields that must change, as {"patch": {...}} using keys action, shot_size, movement, angle, lens, lighting, composition.', [{ role: 'user', content: `SHOT:\n${JSON.stringify(base)}\n\nCHANGE:\n${str(body.instruction, 1000)}` }], { strategy: 'text' });
         await recordUsage(db, prod.project_id, d, 'production_shot_revise', res.usage).catch(() => {});
         patch = res.read()?.patch || {};
