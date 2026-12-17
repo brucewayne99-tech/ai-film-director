@@ -21,9 +21,10 @@ export async function listRefs(db, q = {}) {
 
 // Owner uploads (media in this Studio) are the owner's own material. An outside link must state its license and
 // source, and starts as a candidate until the owner approves it: the Studio never assumes an image is free to reuse.
-export async function saveRef(db, body, id = null) {
+export async function saveRef(db, body, id = null, origin = '') {
   const url = str(body.url, 2000);
-  const own = url.startsWith('/media/') || Boolean(body.asset_id);
+  // Files stored in this Studio (uploads, generations) are the owner's own material.
+  const own = Boolean(body.asset_id) || (/^\/media\/(up|gen|exp|frm)\//.test(url.replace(origin, '')) && (url.startsWith('/') || (origin && url.startsWith(`${origin}/`))));
   const f = {
     url: url || null, asset_id: str(body.asset_id, 40) || null, title: str(body.title, 160), description: str(body.description, 1000),
     tags: JSON.stringify(tags(body.tags)), category: oneOf(body.category, REF_CATEGORIES, 'other'), region: str(body.region, 80) || null,

@@ -5,6 +5,7 @@ import { pictureMakerView, movieMakerView } from './views/maker.js';
 import { characterMakerView } from './views/library.js';
 import { historyView } from './views/history.js';
 import { settingsHub } from './views/settings.js';
+import { intelligenceView } from './views/intelligence.js';
 
 // Main navigation. Project tools (episodes, shots, timeline, audio, assets) live inside the project workspace.
 const NAV = [
@@ -15,6 +16,7 @@ const NAV = [
   ['picture', '▧', 'Picture Maker', pictureMakerView],
   ['characters', '☺', 'Character Maker', characterMakerView],
   ['history', '◷', 'History', historyView],
+  ['intelligence', '✧', 'Director Intelligence', intelligenceView],
   ['settings', '⚙', 'Settings', settingsHub],
 ];
 const MOBILE = [['director', 'Director'], ['movie', 'Movie'], ['picture', 'Picture'], ['history', 'History']];
@@ -22,7 +24,7 @@ const MOBILE = [['director', 'Director'], ['movie', 'Movie'], ['picture', 'Pictu
 // Older links keep working.
 const ALIASES = {
   image: 'picture', video: 'movie', models: 'settings/models', instructions: 'settings/instructions',
-  episodes: 'project/episodes', storyboard: 'project/shots', timeline: 'project/timeline', audio: 'project/audio', assets: 'project/assets',
+  autopilot: 'project/autopilot', episodes: 'project/episodes', storyboard: 'project/shots', timeline: 'project/timeline', audio: 'project/audio', assets: 'project/assets',
 };
 
 function parseRoute() {
@@ -40,6 +42,7 @@ function moreSheet() {
   const bg = h('div', { class: 'sheet-bg', onclick: (e) => { if (e.target === bg) bg.remove(); } },
     h('div', { class: 'sheet' }, h('div', { class: 'sheet-head' }, h('h2', {}, 'Studio'), h('button', { class: 'btn sm ghost icon', onclick: () => bg.remove(), 'aria-label': 'Close' }, '✕')),
       h('div', { class: 'grid g2' }, NAV.map(([id, ic, label]) => h('a', { class: 'btn', style: { justifyContent: 'flex-start' }, href: `#/${id}`, onclick: () => bg.remove() }, `${ic}  ${label}`)),
+        h('a', { class: 'btn', style: { justifyContent: 'flex-start' }, href: '#/project/autopilot', onclick: () => bg.remove() }, '✦▶  Story to Film'),
         h('a', { class: 'btn', style: { justifyContent: 'flex-start' }, href: '#/project/episodes', onclick: () => bg.remove() }, '▶▶  Episodes'),
         h('a', { class: 'btn', style: { justifyContent: 'flex-start' }, href: '#/project/assets', onclick: () => bg.remove() }, '▦  Project assets'))));
   document.body.append(bg);

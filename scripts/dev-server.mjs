@@ -7,6 +7,7 @@ import worker from '../src/worker.js';
 import { fakeD1, fakeR2 } from '../test/helpers.js';
 import { setDevOrigin } from '../src/lib/urls.js';
 import { getModel } from '../src/catalog/models.js';
+import { PLAN as FILM_PLAN } from '../test/fixtures/saudi-plan.js';
 
 const PORT = Number(process.env.PORT || 8788);
 setDevOrigin(`http://localhost:${PORT}`);
@@ -24,6 +25,17 @@ globalThis.fetch = async (url, init = {}) => {
     if (String(body.messages?.[0]?.content || '').includes('"prompt": "the prompt for the generation model')) {
       return Response.json({ choices: [{ message: { content: JSON.stringify({ prompt: 'Rain streaks down the window; Lina, 27, long dark wavy hair, red-white striped sweater, turns slowly toward camera, warm lamp light, slow push-in.', notes: 'Kept your idea, added camera and light.' }) } }] });
     }
+    const sys = String(body.messages?.[0]?.content || '');
+    const reply = (obj) => Response.json({ choices: [{ message: { content: JSON.stringify(obj) } }], usage: { prompt_tokens: 800, completion_tokens: 400 } });
+    if (sys.includes('directing a short film')) return reply({ plan: FILM_PLAN, explanation: 'Five scenes and six shots: quiet routine, then independence on the road and in class.' });
+    if (sys.includes('structured creative specification')) return reply({ explanation: 'Warm, natural portrait with campus details; identity from your words only.', spec: {
+      intent: 'Natural campus portrait', subjects: [{ name: 'Noura', age: '24', identity: { face: 'oval face, soft jawline', eyes: 'almond, dark brown', skin: 'medium, warm undertone, visible pores', hair: 'covered by a beige chiffon shayla' },
+        styling: { wardrobe: 'open beige linen abaya over cream blouse', makeup: 'soft natural makeup, defined brows', accessories: 'small gold watch' }, expression: 'calm half smile', pose: 'walking, books in arm' }],
+      environment: { location: 'university courtyard with palms and shaded colonnade', region: 'Riyadh', time_of_day: 'late afternoon', set_dressing: 'students far in background, stone benches', props: ['books'] },
+      camera: { shot_size: 'medium close-up', angle: 'eye level', lens: '85 mm', aperture: 'f/2' }, lighting: { setup: 'low sun', direction: 'from camera left', color_temperature: 'warm 4000K', quality: 'soft' },
+      color: { palette: 'sand, cream, soft green', grade: 'warm natural' }, style: { medium: 'photograph', realism: ['natural skin texture', 'natural hands'] },
+      negatives: ['extra fingers', 'plastic skin', 'text'], aspect: '4:5', assumptions: ['Chose late afternoon light'] } });
+    if (sys.includes('Return only the')) return reply({ patch: sys.includes('shot fields') ? { movement: 'dolly in' } : { lighting: { setup: 'warm bedside lamp, pre-dawn' } } });
     if (body.max_tokens === 40 || body.max_tokens === 80) {
       if (body.tools) return Response.json({ choices: [{ message: { tool_calls: [{ function: { name: 'ping', arguments: '{"value":1}' } }] } }] });
       return Response.json({ choices: [{ message: { content: '{"ok": true}' } }] });

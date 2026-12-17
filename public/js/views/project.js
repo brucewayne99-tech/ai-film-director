@@ -5,10 +5,12 @@ import { episodesView } from './episodes.js';
 import { storyboardView } from './storyboard.js';
 import { timelineView, audioView } from './timeline.js';
 import { assetsView, charactersView } from './library.js';
+import { productionView } from './production.js';
 
 // One workspace per project: plan with the Director, then episodes, cast, shots, timeline, audio and assets.
 export const TABS = [
   ['plan', 'Plan & Director', directorView],
+  ['autopilot', 'Story to Film', productionView],
   ['episodes', 'Episodes', episodesView],
   ['cast', 'Cast', (ctx) => charactersView({ ...ctx, projectOnly: true })],
   ['shots', 'Shots', storyboardView],

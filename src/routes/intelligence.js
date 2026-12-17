@@ -75,7 +75,7 @@ export function register(route, needDb) {
   }, { bodyLimit: 60_000 });
 
   route('GET', '/api/visual-refs', async ({ env, url }) => ({ refs: await R.listRefs(needDb(env), Object.fromEntries(url.searchParams)), categories: R.REF_CATEGORIES }));
-  route('POST', '/api/visual-refs', async ({ env, body }) => ({ ref: await R.saveRef(needDb(env), body) }));
+  route('POST', '/api/visual-refs', async ({ env, body, origin }) => ({ ref: await R.saveRef(needDb(env), body, null, origin) }));
   route('PATCH', '/api/visual-refs/:id', async ({ env, p, body }) => ({ ref: await R.saveRef(needDb(env), body, p.id) }));
   route('DELETE', '/api/visual-refs/:id', async ({ env, p }) => R.deleteRef(needDb(env), p.id));
 

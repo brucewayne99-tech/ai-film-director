@@ -207,7 +207,9 @@ test('Visual references: outside images need source and license, identity author
   assert.equal(noLicense.status, 400);
   const out = await api('POST', '/api/visual-refs', { url: 'https://example.com/a.jpg', title: 'Majlis', source: 'example.com', license: 'CC BY 4.0', category: 'interior', tags: 'majlis, sofa' });
   assert.equal(out.data.ref.status, 'candidate');
-  const own = await api('POST', '/api/visual-refs', { url: '/media/up/me.png', title: 'Noura face', category: 'face' });
+  const own = await api('POST', '/api/visual-refs', { url: 'https://studio.test/media/up/me.png', title: 'Noura face', category: 'face' });
+  const spoof = await api('POST', '/api/visual-refs', { url: 'https://evil.test/media/up/x.png', title: 'x' });
+  assert.equal(spoof.status, 400, 'another site\'s /media/ path is not treated as owner material');
   assert.equal(own.data.ref.status, 'approved');
   assert.equal(own.data.ref.identity_authority, false);
   const refused = await api('PATCH', `/api/visual-refs/${own.data.ref.id}`, { identity_authority: true });

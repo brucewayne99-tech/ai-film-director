@@ -176,6 +176,12 @@ button.chip.on { border-color: var(--gold); color: var(--gold2); background: rgb
 .lrow .main { flex: 1; min-width: 0; }
 .lrow .main .t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lrow .main .s { font-size: .76rem; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.lrow, a.lrow { width: 100%; max-width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+button.lrow { background: none; border: 0; padding: 10px 0; }
+.list > button.lrow { border-bottom: 1px solid var(--line); }
+.list > button.lrow:last-child { border-bottom: 0; }
+.lrow .main .s.clamp2, .lrow .main .t.wrap { white-space: normal; }
+details.lrow summary { overflow: hidden; text-overflow: ellipsis; }
 .kv { display: grid; grid-template-columns: minmax(90px, 140px) minmax(0, 1fr); gap: 6px 10px; font-size: .85rem; }
 .kv dt { color: var(--muted); } .kv dd { margin: 0; overflow-wrap: anywhere; }
 details > summary { cursor: pointer; color: var(--muted); font-size: .85rem; padding: 6px 0; }

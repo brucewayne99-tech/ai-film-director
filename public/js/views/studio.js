@@ -101,6 +101,7 @@ export async function genPanel({ compact = false, kind, shot = null, prompt = ''
   const results = h('div', { class: 'grid thumbs', style: { marginTop: '12px' } });
   const status = h('div', { class: 'small muted' });
   let ctl = {};
+  let lastSpec = null; // the last Director Intelligence composition, for feedback on its results
 
   const drawRefs = (c) => {
     if (!c.maxRefs && !c.firstFrame) { refsBox.replaceChildren(); return; }
@@ -190,7 +191,41 @@ export async function genPanel({ compact = false, kind, shot = null, prompt = ''
       promptBox.value = r.prompt; notes.textContent = r.notes ? `Director: ${r.notes}` : '';
       toast('Prompt written. Edit it freely before generating.', 'ok'); updateEstimate();
     });
-    directorBox.replaceChildren(h('div', { class: 'card', style: { background: 'var(--bg2)', marginBottom: '10px' } }, field(`AI Director for ${kind === 'video' ? 'Video' : 'Image'} Studio`, dirSel), field('Ask the Director', request), ask, notes));
+    // Director Intelligence: knowledge → structured spec → prompt compiled for this exact model. Nothing is generated.
+    const compose = h('button', { class: 'btn sm primary' }, '✧ Compose with Director Intelligence');
+    const composed = h('div');
+    compose.onclick = () => guard(compose, async () => {
+      if (!request.value.trim()) throw new Error('Tell the Director what you want first');
+      const r = await api('POST', '/api/intelligence/compose', { project_id: pid, kind, director_model: dirSel.value, model_id: modelSel.value, request: request.value, references: refs.map((x) => ({ url: x.url, role: x.role === 'face' ? 'identity' : x.role })), seconds: ctl.duration ? Number(ctl.duration.value) : undefined, aspect: ctl.aspect?.value });
+      lastSpec = r;
+      const specBox = h('textarea', { style: { minHeight: '160px', fontFamily: 'monospace', fontSize: '12px' } }, JSON.stringify(r.spec, null, 2));
+      const promptOut = h('textarea', { style: { minHeight: '110px' } }, r.compiled.prompt);
+      const use = h('button', { class: 'btn sm primary' }, 'Use this prompt');
+      use.onclick = () => {
+        promptBox.value = promptOut.value;
+        if (ctl.negative && r.compiled.negative) ctl.negative.value = r.compiled.negative;
+        const s2 = r.compiled.settings;
+        if (s2.aspect && ctl.aspect) ctl.aspect.value = s2.aspect;
+        if (s2.size && ctl.size) ctl.size.value = s2.size;
+        if (s2.duration && ctl.duration) ctl.duration.value = s2.duration;
+        updateEstimate(); toast('Prompt and settings filled in. Edit freely before generating.', 'ok');
+      };
+      const recompile = h('button', { class: 'btn sm' }, 'Recompile edited spec');
+      recompile.onclick = () => guard(recompile, async () => { const x = await api('POST', '/api/intelligence/compile', { spec: JSON.parse(specBox.value), model_id: modelSel.value }); promptOut.value = x.compiled.prompt; lastSpec = { ...lastSpec, spec: x.spec, compiled: x.compiled }; });
+      composed.replaceChildren(h('div', { class: 'stack-sm', style: { marginTop: '10px' } },
+        r.explanation ? h('div', { class: 'small' }, `Director: ${r.explanation}`) : null,
+        r.notes.map((n) => h('div', { class: 'tiny', style: { color: 'var(--warn)' } }, n)),
+        h('div', { class: 'chips', style: { flexWrap: 'wrap' } }, r.retrieval.domains.slice(0, 5).map((d) => chip(d.label))),
+        h('details', {}, h('summary', { class: 'tiny' }, `Knowledge used (${r.retrieval.entries.length}) · experts: ${r.experts.map((e) => e.label).join(', ')}`),
+          h('div', { class: 'tiny muted' }, r.retrieval.entries.map((e) => h('div', {}, `${e.title} (${e.kind}${e.source_title ? `, ${e.source_title}` : ''})`)))),
+        r.lint.length ? h('div', { class: 'tiny', style: { color: 'var(--warn)' } }, r.lint.map((l) => h('div', {}, `${l.expert}: ${l.message}`))) : null,
+        r.compiled.warnings.length ? h('div', { class: 'tiny muted' }, r.compiled.warnings.map((w) => h('div', {}, `Model: ${w}`))) : null,
+        field(`Prompt compiled for ${r.compiled.model_name}`, promptOut), r.compiled.negative ? h('div', { class: 'tiny muted' }, `Negative: ${r.compiled.negative}`) : null,
+        h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } }, use, recompile),
+        h('details', {}, h('summary', { class: 'tiny' }, 'Structured spec (editable)'), specBox)));
+    });
+    directorBox.replaceChildren(h('div', { class: 'card', style: { background: 'var(--bg2)', marginBottom: '10px' } }, field(`AI Director for ${kind === 'video' ? 'Video' : 'Image'} Studio`, dirSel), field('Ask the Director', request),
+      h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } }, compose, ask), notes, composed));
     callInfo.replaceChildren(h('span', { class: 'chip gold' }, `"Write prompt" calls ${d?.label || 'the Director'}`), ' "Generate" calls only the generation model.');
   };
   modelSel.onchange = () => { renderControls(); updateEstimate(); drawMode(); };
@@ -198,7 +233,7 @@ export async function genPanel({ compact = false, kind, shot = null, prompt = ''
   updateEstimate();
   drawMode();
 
-  const showJob = (job) => {
+  const showJob = (job, specForJob = lastSpec && promptBox.value === lastSpec.compiled?.prompt ? lastSpec : null) => {
     const tile = h('div', { class: 'card', style: { padding: '8px' } }, h('div', { class: 'row' }, h('span', { class: 'spin' }), h('span', { class: 'tiny' }, `${job.status} · ${job.id.slice(-6)}`)));
     results.prepend(tile);
     watchJob(job, async (done) => {
@@ -211,6 +246,7 @@ export async function genPanel({ compact = false, kind, shot = null, prompt = ''
         const urls = JSON.parse(done.result || '{}').urls || [];
         tile.replaceChildren(...urls.map((url) => resultTile({ url, kind, model_id: done.model_id })));
       } else tile.replaceChildren(...assets.map((a) => resultTile(a, { bundle: nb, shot, aspect: nb.project.aspect, onChange })));
+      if (specForJob && assets[0]) tile.append(feedbackRow(specForJob, done, assets[0], pid));
       onChange?.(nb);
     });
     if (job.status === 'failed' || job.status === 'unknown') tile.replaceChildren(h('div', { class: 'tiny', style: { color: job.status === 'failed' ? 'var(--err)' : 'var(--warn)' } },
@@ -250,6 +286,19 @@ export async function genPanel({ compact = false, kind, shot = null, prompt = ''
     modeBox, callInfo, field('Model', modelSel), info, directorBox, field('Prompt', promptBox), presetChips(kind, promptBox),
     h('details', { open: !compact }, h('summary', {}, 'Settings, references and frames'), h('div', { style: { marginTop: '8px' } }, controlsBox, refsBox)),
     h('div', { class: 'actionbar' }, estBox, go), status, results);
+}
+
+// 👍/👎 on a result made from a Director Intelligence spec. Stored with the request, prompt and model.
+function feedbackRow(spec, job, asset, projectId) {
+  const row = h('div', { class: 'row', style: { gap: '4px', marginTop: '4px', flexWrap: 'wrap' } });
+  const send = async (decision, reasons = []) => {
+    const r = await api('POST', '/api/feedback', { spec_id: spec.id, job_id: job.id, asset_id: asset.id, decision, reasons, project_id: projectId });
+    row.replaceChildren(h('span', { class: 'tiny muted' }, decision === 'accepted' ? 'Thanks, noted.' : 'Noted.'), r.suggestions?.length ? h('a', { class: 'tiny', href: '#/intelligence/preferences' }, ` ${r.suggestions.length} preference suggestion(s)`) : null);
+  };
+  const reasons = [['wrong_identity', 'Face'], ['plastic_skin', 'Skin'], ['bad_hands', 'Hands'], ['wrong_outfit', 'Outfit'], ['wrong_lighting', 'Light'], ['too_cgi', 'CGI'], ['ignored_instructions', 'Ignored me']];
+  row.append(h('button', { class: 'btn sm', title: 'Right', onclick: () => send('accepted') }, '👍'),
+    h('button', { class: 'btn sm', title: 'Not right', onclick: () => row.replaceChildren(h('span', { class: 'tiny' }, 'What is wrong?'), reasons.map(([k, l]) => h('button', { class: 'chip', onclick: () => send('rejected', [k]) }, l))) }, '👎'));
+  return row;
 }
 
 function storeFailed(tile, job, again) {
