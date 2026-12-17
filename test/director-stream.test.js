@@ -52,3 +52,22 @@ test('Story to Film plans with the project\'s chosen Director and never generate
   assert.equal(calls.find((c) => c.url.includes('chat/completions')).body.model, 'glm-5.4');
   assert.equal(calls.filter((c) => c.url.includes('task/submit')).length, 0);
 });
+
+test('Story to Film video quality: chosen at creation, changeable later, fitted to the model', async (t) => {
+  const { fitResolution } = await import('../src/production/orchestrator.js');
+  assert.equal(fitResolution('1080p', ['480P', '720P', '1080P']).value, '1080P');
+  assert.equal(fitResolution('480p', ['720p', '1080p']).value, '720p');
+  const env = makeEnv();
+  const api = client(env, await signIn(env));
+  const calls = mockICreat(t, {});
+  const { data } = await api('POST', '/api/projects', { title: 'Q' });
+  const p = await api('POST', '/api/productions', { project_id: data.project.id, story: 'A woman walks to the sea at dawn.', target_seconds: 10, video_model: 'aliyun/wan2-7/text-to-video', image_model: 'google/gemini-3-pro-image', policy: { resolution: '480p' } });
+  assert.equal(p.status, 200, JSON.stringify(p.data));
+  assert.ok(p.data.cost.resolutions.length > 1);
+  const first = p.data.cost.resolution;
+  assert.match(first, /480|720/i);
+  const u = await api('PUT', `/api/productions/${p.data.production.id}/settings`, { resolution: '1080p' });
+  assert.equal(u.status, 200, JSON.stringify(u.data));
+  assert.match(u.data.cost.resolution, /1080/i);
+  assert.equal(calls.length, 0, 'changing quality calls nothing');
+});

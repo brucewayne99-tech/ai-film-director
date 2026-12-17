@@ -27,9 +27,11 @@ async function newProduction(reload) {
   custom.oninput = () => { seconds = Number(custom.value); };
   const vPick = modelPicker(videos, videos.find((m) => m.id.includes('seedance-2-0-fast'))?.id || videos[0]?.id, { title: 'Video model' });
   const iPick = modelPicker(images, images.find((m) => m.id === 'google/gemini-3-pro-image')?.id || images[0]?.id, { title: 'Image model for references' });
+  let quality = localStorage.getItem('afd.filmQuality') || '720p';
+  const qual = segmented([['480p', '480p'], ['720p', '720p'], ['1080p', '1080p']], quality, (v) => { quality = v; localStorage.setItem('afd.filmQuality', v); });
   const go = h('button', { class: 'btn primary' }, '✦ Plan my film');
   go.onclick = () => guard(go, async () => {
-    const r = await api('POST', '/api/productions', { project_id: state.projectId, story: story.value, target_seconds: seconds, video_model: vPick.value, image_model: iPick.value });
+    const r = await api('POST', '/api/productions', { project_id: state.projectId, story: story.value, target_seconds: seconds, video_model: vPick.value, image_model: iPick.value, policy: { resolution: quality } });
     toast('Planning with the Director…');
     await api('POST', `/api/productions/${r.production.id}/plan`, {}).catch((e) => toast(e.message, 'err'));
     sessionStorage.setItem('afd.production', r.production.id);
@@ -38,6 +40,7 @@ async function newProduction(reload) {
   return h('div', { class: 'card' }, h('h2', {}, 'New film from a story'),
     h('p', { class: 'small muted' }, 'The Director plans characters, places, wardrobe, scenes and shots. You approve every reference before any video is made, and production only starts after you approve the cost. Planning uses one Director call (a few cents of tokens); it makes no images or videos.'),
     field('Story idea', story), field('Film length', h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } }, len, custom)),
+    field('Video quality', h('div', {}, qual, h('div', { class: 'tiny muted', style: { marginTop: '4px' } }, 'Higher quality costs more per second. If the model does not offer it, the closest is used. You can change it later.'))),
     h('div', { class: 'grid g2 mobile-1' }, field('Video model', vPick), field('Image model (references)', iPick)), go);
 }
 
@@ -140,6 +143,19 @@ function refsSection(v, act, reload) {
       h('div', { class: 'thumb' }, r.url ? h('img', { src: r.url, loading: 'lazy', alt: '' }) : h('div', { class: 'placeholder', style: { height: '100%', borderRadius: 0 } }, r.status === 'generating' ? '…' : r.kind),
         h('span', { class: 'chip state', style: { background: 'rgba(0,0,0,.7)' } }, r.stale ? 'out of date' : (REF_STATE[r.status] || [r.status])[0])),
       h('div', { class: 'meta' }, h('div', { class: 't clamp2' }, r.label), h('div', { class: 's' }, `v${r.version}${r.depends_on.length ? ` · needs ${r.depends_on.length}` : ''}`))))));
+}
+
+// Video quality for this film; applies to clips not made yet. Each change shows the new cost estimate.
+function qualitySection(v, reload) {
+  const c = v.cost;
+  if (!c.resolutions?.length || v.production.status === 'complete') return null;
+  const seg = segmented(c.resolutions.map((r) => [r, r]), c.resolution, async (r) => {
+    try { const x = await api('PUT', `/api/productions/${v.production.id}/settings`, { resolution: r }); toast(x.note || `Video quality: ${r}`, 'ok'); reload(); } catch (e) { toast(e.message, 'err'); }
+  });
+  return h('div', { class: 'card' }, h('div', { class: 'row between', style: { flexWrap: 'wrap', gap: '8px' } },
+    h('div', {}, h('div', { class: 'small', style: { fontWeight: 600 } }, 'Video quality'),
+      h('div', { class: 'tiny muted' }, ['producing', 'review'].includes(v.production.status) ? 'Applies to clips not made yet and to regenerations.' : 'Used for every clip. The cost below updates when you change it.')),
+    seg));
 }
 
 function costSection(v) {
@@ -254,7 +270,7 @@ export async function productionView() {
       exp ? h('div', { class: 'card' }, h('h2', {}, 'Your film'), h('div', { class: 'media', style: { '--ar': '16/9', maxWidth: '560px' } }, h('video', { src: exp.url, controls: true, playsinline: true })),
         h('a', { class: 'btn sm primary', style: { marginTop: '8px' }, href: `${exp.url}?download=1`, download: '' }, '⬇ Download MP4')) : null,
       out,
-      planSection(v, reload), refsSection(v, act, reload), costSection(v), clipsSection(v, reload),
+      planSection(v, reload), refsSection(v, act, reload), qualitySection(v, reload), costSection(v), clipsSection(v, reload),
       h('details', { class: 'card' }, h('summary', {}, h('h2', { style: { display: 'inline' } }, 'What happened')), h('div', { class: 'list' }, v.events.map((e) => h('div', { class: 'lrow' }, h('div', { class: 'main' }, h('div', { class: 't tiny' }, e.message), h('div', { class: 's' }, `${e.kind} · ${ago(e.created_at)}`)))))));
     // While something is generating, advance the production and refresh (free status checks).
     if (['producing', 'references'].includes(v.production.status) && root.isConnected !== false) {

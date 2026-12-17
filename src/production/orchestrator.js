@@ -79,11 +79,40 @@ export async function createProduction(db, body) {
   const target = Math.max(5, Math.min(600, Math.round(Number(body.target_seconds) || 20)));
   const id = uid('prod_');
   const policy = { ...DEFAULT_POLICY, ...(body.policy && typeof body.policy === 'object' ? pickPolicy(body.policy) : {}) };
+  if (policy.resolution) policy.resolution = fitResolution(policy.resolution, modelProfile(video).resolutions).value;
   await run(db, `INSERT INTO productions (id, project_id, title, story, target_seconds, video_model, image_model, status, stage, policy, spent_usd, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', 'Story saved', ?, 0, ?, ?)`, id, projectId, str(body.title, 120) || story.slice(0, 60), story, target, video.id, image.id, JSON.stringify(policy), now(), now());
   await event(db, id, 'created', `Production created: ${target}s with ${video.name}; references with ${image.name}.`);
   return view(db, id);
 }
+// Matches the owner's quality choice (480p, 720p, 1080p…) to what this video model documents; the nearest
+// documented value is used when the exact one is not offered.
+export function fitResolution(want, list = []) {
+  if (!want || !list.length) return { value: list.includes(want) ? want : null, note: '' };
+  const exact = list.find((r) => r.toLowerCase() === String(want).toLowerCase());
+  if (exact) return { value: exact, note: '' };
+  const n = (r) => Number((String(r).match(/\d+/) || [0])[0]) * (/k$/i.test(r) ? 540 : 1);
+  const best = list.reduce((a, b) => (Math.abs(n(b) - n(want)) < Math.abs(n(a) - n(want)) ? b : a));
+  return { value: best, note: `${want} is not offered by this model; using ${best}.` };
+}
+
+// Video quality for the clips not yet made. Already generated clips keep their quality.
+export async function updateSettings(db, id, body) {
+  const prod = await load(db, id);
+  if (prod.status === 'complete') throw bad('This film is finished', 409);
+  const policy = { ...prod.policy };
+  let note = '';
+  if (body.resolution !== undefined) {
+    const list = modelProfile(prod.video_model).resolutions;
+    const f = fitResolution(str(body.resolution, 20), list);
+    if (!f.value) throw bad('This video model has no documented resolution choices');
+    policy.resolution = f.value; note = f.note;
+    await event(db, id, 'settings', `Video quality set to ${f.value}${['producing', 'review'].includes(prod.status) ? ' for clips not made yet' : ''}.${note ? ` ${note}` : ''}`);
+  }
+  await setProd(db, id, { policy });
+  return { ...(await view(db, id)), note };
+}
+
 function pickPolicy(p) {
   const out = {};
   if (p.max_retries !== undefined) out.max_retries = Math.max(0, Math.min(3, Math.round(Number(p.max_retries) || 0)));
@@ -238,7 +267,7 @@ export async function costPreview(db, prod, refs, shots) {
     audio: video.tasks && controlsFor(video)?.audio ? (prod.policy.audio ? 'included in the clip price when the model generates audio (as documented); no separate audio cost estimated' : 'off') : 'this model has no audio option',
     total_usd: +(refsUsd + clipsUsd + allowance).toFixed(3), unknown_items: unknown,
     note: unknown ? `${unknown} item(s) have no published price, so the total is incomplete. Set a price in Settings → Limits & prices to include them.` : 'Estimates from published iCreat prices or your overrides; the provider bills the actual cost.',
-    resolution: res, budget_usd: prod.budget_usd, refs_budget_usd: prod.policy.refs_budget_usd ?? null,
+    resolution: res, resolutions: vprof.resolutions, budget_usd: prod.budget_usd, refs_budget_usd: prod.policy.refs_budget_usd ?? null,
     committed_usd: +spent.usd.toFixed(3), spent_completed_usd: +spent.done_usd.toFixed(3), remaining_usd: prod.budget_usd != null ? +(prod.budget_usd - spent.usd).toFixed(3) : null,
   };
 }
