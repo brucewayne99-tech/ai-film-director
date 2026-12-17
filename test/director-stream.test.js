@@ -113,3 +113,26 @@ test('A reference refused at submission shows iCreat\'s reason, and the image mo
   assert.equal(u.data.production.image_model, 'hy-image-3.5-preview-global');
   assert.ok(u.data.refs.filter((x) => x.status !== 'approved').every((x) => x.model_id === 'hy-image-3.5-preview-global'));
 });
+
+test('Look picker: offered as options, and the chosen look becomes the main character exactly', async (t) => {
+  const { planQuestions, applyAnswers } = await import('../src/knowledge/questions.js');
+  const { LOOKS, BODIES } = await import('../src/knowledge/looks.js');
+  const q = planQuestions('a beautiful Saudi girl, 23, in her bedroom', { mode: 'guided', max: 8 });
+  const who = q.questions.find((x) => x.id === 'who');
+  assert.ok(who && who.options.length >= 6, 'several looks to choose from');
+  assert.ok(q.questions.find((x) => x.id === 'body')?.options.length >= 5, 'body options');
+  const a = applyAnswers({ subjects: [] }, { who: who.options[0], body: q.questions.find((x) => x.id === 'body').options[2] }, { request: 'a beautiful Saudi girl' });
+  assert.equal(a.spec.subjects[0].identity.face, LOOKS[0].text);
+  assert.equal(a.spec.subjects[0].physique.build, BODIES[2].text);
+  const env = makeEnv();
+  const api = client(env, await signIn(env));
+  const calls = mockICreat(t, { [`${API}chat/completions`]: () => ({ choices: [{ message: { content: JSON.stringify({ plan: PLAN }) } }] }) });
+  const { data } = await api('POST', '/api/projects', { title: 'L' });
+  const look = LOOKS[2].text, body = BODIES[4].text;
+  const p = await api('POST', '/api/productions', { project_id: data.project.id, story: 'A Saudi girl, 23, wakes up and drives to university.', target_seconds: 20, video_model: 'bytedance/seedance-2-0-fast', image_model: 'google/gemini-3-pro-image', policy: { cast: { look, body } } });
+  const r = await api('POST', `/api/productions/${p.data.production.id}/plan`, {});
+  assert.equal(r.data.plan.characters[0].identity, look);
+  assert.equal(r.data.plan.characters[0].body, body);
+  assert.match(calls[0].body.messages[1].content, /MAIN CHARACTER LOOK/);
+  assert.equal((await api('GET', '/api/looks')).data.looks.length, LOOKS.length);
+});

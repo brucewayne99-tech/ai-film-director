@@ -130,6 +130,8 @@ function pickPolicy(p) {
   if (p.aspect !== undefined) out.aspect = str(p.aspect, 12) || '16:9';
   if (p.audio !== undefined) out.audio = Boolean(p.audio);
   if (p.first_frames !== undefined) out.first_frames = Boolean(p.first_frames);
+  // The owner's chosen look and body for the main character (from the look picker or their own words).
+  if (p.cast && typeof p.cast === 'object') out.cast = { look: str(p.cast.look, 1200), body: str(p.cast.body, 600) };
   return out;
 }
 
@@ -162,6 +164,7 @@ export async function planProduction(env, db, id, opts = {}) {
       `Target length: ${prod.target_seconds}s. Video model: ${video.name}, clip length ${video.duration?.fixed ? `${video.duration.fixed}s fixed` : `${video.duration?.min}–${video.duration?.max}s`}, references per clip: ${video.maxRefs}.`,
       contextBlock({ entries: retrieval.entries, preferences: prefs }),
       bundle?.project.spicy && cfg.spicy ? `SPICY MODE (owner's instructions):\n${cfg.spicy}` : '',
+      prod.policy.cast?.look || prod.policy.cast?.body ? `MAIN CHARACTER LOOK (owner's choice, use exactly as the identity${prod.policy.cast.body ? ' and body' : ''} of the main character):\n${[prod.policy.cast.look && `Face and hair: ${prod.policy.cast.look}`, prod.policy.cast.body && `Body: ${prod.policy.cast.body}`].filter(Boolean).join('\n')}` : '',
       `STORY IDEA:\n${prod.story}`,
       opts.notes ? `OWNER NOTES FOR THIS PLAN:\n${str(opts.notes, 2000)}` : '',
     ].filter(Boolean).join('\n\n');
@@ -173,6 +176,12 @@ export async function planProduction(env, db, id, opts = {}) {
     explanation = String(out?.explanation || '').slice(0, 800);
   }
   if (!raw || !Array.isArray(raw.shots) || !raw.shots.length) throw bad('The Director did not return a shot list', 502);
+  // The owner's look is applied to the main character exactly, whatever the Director wrote.
+  const cast = prod.policy.cast;
+  if (cast && Array.isArray(raw.characters) && raw.characters[0]) {
+    if (cast.look) raw.characters[0].identity = cast.look;
+    if (cast.body) raw.characters[0].body = cast.body;
+  }
   const r = await applyPlan(db, prod, raw, { replace: true });
   await event(db, id, 'planned', `Plan ready: ${r.plan.scenes.length} scenes, ${r.plan.shots.filter((s) => !s.skipped).length} shots, ${r.refsNeeded} references.`, { notes: r.notes });
   return { ...(await view(db, id)), explanation, planNotes: r.notes, shotReasons: r.reasons };

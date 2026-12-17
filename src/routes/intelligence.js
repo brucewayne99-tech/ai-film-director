@@ -8,6 +8,7 @@ import * as R from '../knowledge/refs.js';
 import * as F from '../knowledge/feedback.js';
 import { retrieve, retrieveRefs, activePreferences, contextBlock } from '../knowledge/retrieve.js';
 import { compose, brief, revise, recompile } from '../knowledge/compose.js';
+import { LOOKS, BODIES } from '../knowledge/looks.js';
 import { critique, visionPrompt } from '../knowledge/critic.js';
 import { ingest } from '../knowledge/ingest.js';
 import { modelProfile } from '../knowledge/compiler.js';
@@ -47,6 +48,7 @@ export function register(route, needDb) {
   }));
   route('GET', '/api/intelligence/domains', async () => ({ domains: Object.entries(DOMAINS).map(([key, d]) => ({ key, ...d })) }));
 
+  route('GET', '/api/looks', async () => ({ looks: LOOKS, bodies: BODIES }));
   route('POST', '/api/intelligence/brief', async ({ env, body }) => brief(env, needDb(env), body), { bodyLimit: 60_000 });
   route('POST', '/api/intelligence/compose', async ({ env, body }) => compose(env, needDb(env), body), { bodyLimit: 60_000 });
   route('POST', '/api/intelligence/revise', async ({ env, body }) => revise(env, needDb(env), body), { bodyLimit: 60_000 });

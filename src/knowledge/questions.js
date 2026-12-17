@@ -7,6 +7,7 @@
 // Owner answers are locks: the Director and the photography engine fill only what the owner left open.
 // A new character never inherits an earlier character's appearance: appearance answers are never remembered.
 import { analyzeScene, isLocked, LIGHTS, CATEGORIES } from './photo.js';
+import { LOOKS, BODIES, optionLabel } from './looks.js';
 
 export const MODES = ['guided', 'complete', 'director'];
 export const MODE_LABEL = { guided: 'Guided: ask me first', complete: 'Complete brief: write it now', director: 'Director\'s choice: you decide' };
@@ -37,7 +38,12 @@ const set = (o) => o; // readability: option patches are plain {path: value} map
 export const QUESTIONS = [
   { id: 'who', group: 'Character', priority: 1, question: 'Who is in the picture? Pick a project character or describe a new person (adult 21+: age, face, skin tone).', why: 'A new person needs their own look; nothing is copied from earlier characters.',
     applies: (a) => a.person, given: (t, a, ctx) => APPEARANCE.test(t) || (ctx.characters || []).some((c) => c && t.includes(c.toLowerCase())),
-    options: (a, ctx) => [...(ctx.characters || []).slice(0, 4).map((c) => [c, set({ 'subjects.0.name': c })])], field: 'subjects.0.identity.face' },
+    options: (a, ctx) => [...(ctx.characters || []).slice(0, 4).map((c) => [c, set({ 'subjects.0.name': c })]),
+      ...LOOKS.map((l) => [optionLabel(l), set({ 'subjects.0.identity.face': l.text })])], field: 'subjects.0.identity.face' },
+  { id: 'body', group: 'Wardrobe & body', priority: 4.6, question: 'Body type?', why: 'Pick one or describe it; it stays the same in every image.',
+    applies: (a) => a.person && ['medium', 'full', 'wide'].includes(a.framing) && a.framing !== 'full',
+    given: re(/\b(tall|petite|slim|slender|curvy|athletic|build|muscular|height|\d{3}\s?cm|plus[- ]size|stocky|lean|full-figured|hourglass)\b/),
+    options: () => BODIES.map((b) => [optionLabel(b), set({ 'subjects.0.physique.build': b.text })]) },
   { id: 'clothing', group: 'Wardrobe & body', priority: 2, question: 'What are they wearing?', why: 'Clothing shows in this framing and changes the whole picture.',
     applies: (a) => a.person && !['close', 'detail'].includes(a.framing),
     given: re(/\b(wear|wears|wearing|dressed|dress|shirt|jeans|abaya|hoodie|pajamas?|pyjamas?|outfit|suit|t-shirt|tee|thobe|thawb|skirt|jacket|sweater|robe|uniform|trousers|pants|kandora|blouse|coat|gown|leggings)\b/),
@@ -86,7 +92,7 @@ export const QUESTIONS = [
     options: () => ['Long loose waves', 'Messy bun', 'Sleek and straight, shoulder-length', 'Short natural curls', 'Covered with a soft hijab'].map((l) => [l]), field: 'subjects.0.identity.hair' },
   { id: 'build', group: 'Wardrobe & body', priority: 4, question: 'Height and build?', why: 'The whole body is visible, so proportions matter.',
     applies: (a) => a.person && a.framing === 'full', given: re(/\b(tall|petite|slim|slender|curvy|athletic|build|muscular|height|\d{3}\s?cm|plus[- ]size|stocky|lean|broad|short)\b/),
-    options: () => ['Petite and slim', 'Average height, athletic', 'Tall and slim', 'Curvy, average height', 'Broad-shouldered and muscular'].map((l) => [l]), field: 'subjects.0.physique.build' },
+    options: () => BODIES.map((b) => [optionLabel(b), set({ 'subjects.0.physique.build': b.text })]), field: 'subjects.0.physique.build' },
   { id: 'light', group: 'Light & style', priority: 4, question: 'Time of day and light?', why: 'Light must come from a source that makes sense for the place and time.',
     applies: (a) => !a.product, given: (t, a) => Boolean(a.explicit.lighting || a.time),
     options: (a) => {

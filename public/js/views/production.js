@@ -29,9 +29,10 @@ async function newProduction(reload) {
   const iPick = modelPicker(images, images.find((m) => m.id === 'google/gemini-3-pro-image')?.id || images[0]?.id, { title: 'Image model for references' });
   let quality = localStorage.getItem('afd.filmQuality') || '720p';
   const qual = segmented([['480p', '480p'], ['720p', '720p'], ['1080p', '1080p']], quality, (v) => { quality = v; localStorage.setItem('afd.filmQuality', v); });
+  const looks = await lookPicker();
   const go = h('button', { class: 'btn primary' }, '✦ Plan my film');
   go.onclick = () => guard(go, async () => {
-    const r = await api('POST', '/api/productions', { project_id: state.projectId, story: story.value, target_seconds: seconds, video_model: vPick.value, image_model: iPick.value, policy: { resolution: quality } });
+    const r = await api('POST', '/api/productions', { project_id: state.projectId, story: story.value, target_seconds: seconds, video_model: vPick.value, image_model: iPick.value, policy: { resolution: quality, cast: looks.value() } });
     toast('Planning with the Director…');
     await api('POST', `/api/productions/${r.production.id}/plan`, {}).catch((e) => toast(e.message, 'err'));
     sessionStorage.setItem('afd.production', r.production.id);
@@ -41,7 +42,30 @@ async function newProduction(reload) {
     h('p', { class: 'small muted' }, 'The Director plans characters, places, wardrobe, scenes and shots. You approve every reference before any video is made, and production only starts after you approve the cost. Planning uses one Director call (a few cents of tokens); it makes no images or videos.'),
     field('Story idea', story), field('Film length', h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } }, len, custom)),
     field('Video quality', h('div', {}, qual, h('div', { class: 'tiny muted', style: { marginTop: '4px' } }, 'Higher quality costs more per second. If the model does not offer it, the closest is used. You can change it later.'))),
+    h('details', { class: 'card', style: { background: 'var(--bg2)' } }, h('summary', {}, 'Main character look (optional) · شكل الشخصية'), h('div', { style: { marginTop: '8px' } }, looks.el)),
     h('div', { class: 'grid g2 mobile-1' }, field('Video model', vPick), field('Image model (references)', iPick)), go);
+}
+
+// Look picker: the owner chooses a face/hair look and a body type from options (or edits the text). Nothing is
+// generated here; the chosen text becomes the character's locked description.
+let looksCache = null;
+async function lookPicker({ look = '', body = '' } = {}) {
+  looksCache ||= await api('GET', '/api/looks');
+  const lookText = h('textarea', { style: { minHeight: '70px' }, placeholder: 'Pick a look above, or describe her/him in your own words (any language)' }, look);
+  const bodyText = h('textarea', { style: { minHeight: '46px' }, placeholder: 'Pick a body type above, or describe it' }, body);
+  const chips = (list, box, draw) => h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', margin: '6px 0' } },
+    h('button', { type: 'button', class: `chip ${!box.value ? 'on' : ''}`, onclick: () => { box.value = ''; draw(); } }, '✦ Director suggests'),
+    list.map((o) => h('button', { type: 'button', class: `chip ${box.value === o.text ? 'on' : ''}`, onclick: () => { box.value = o.text; draw(); } }, `${o.label} · ${o.ar}`)));
+  const lookBox = h('div'), bodyBox = h('div');
+  const draw = () => { lookBox.replaceChildren(chips(looksCache.looks, lookText, draw)); bodyBox.replaceChildren(chips(looksCache.bodies, bodyText, draw)); };
+  lookText.oninput = draw; bodyText.oninput = draw;
+  draw();
+  return {
+    el: h('div', { class: 'stack-sm' }, h('div', { class: 'small', style: { fontWeight: 600 } }, 'Face and hair · الشكل'), lookBox, lookText,
+      h('div', { class: 'small', style: { fontWeight: 600, marginTop: '6px' } }, 'Body · الجسم'), bodyBox, bodyText,
+      h('div', { class: 'tiny muted' }, 'Your choice is used exactly in every image and clip. You can edit the text after picking.')),
+    value: () => ({ look: lookText.value.trim(), body: bodyText.value.trim() }),
+  };
 }
 
 function statusBanner(v, act) {
@@ -95,12 +119,25 @@ function planSection(v, reload) {
     });
   };
   const sceneOf = (k) => plan.scenes.find((s) => s.key === k);
+  const changeLook = async (c) => {
+    const picker = await lookPicker({ look: c.identity, body: c.body });
+    const save = h('button', { class: 'btn primary block' }, 'Save look');
+    const close = sheet(`${c.name}: look`, h('div', { class: 'stack-sm' }, picker.el,
+      h('div', { class: 'tiny muted' }, 'Saving marks this character\'s reference images as out of date, so you can make them again with the new look. Nothing is generated now.'), save));
+    save.onclick = () => guard(save, async () => {
+      const val = picker.value();
+      const next = { ...plan, characters: plan.characters.map((x) => (x.key === c.key ? { ...x, identity: val.look || x.identity, body: val.body } : x)) };
+      await api('PUT', `/api/productions/${v.production.id}/plan`, { plan: next });
+      toast('Look saved', 'ok'); close(); reload();
+    });
+  };
   return h('details', { class: 'card', open: ['planned', 'draft'].includes(v.production.status) },
     h('summary', {}, h('h2', { style: { display: 'inline' } }, `Plan · ${plan.title || v.production.title}`)),
     plan.logline ? h('p', { class: 'small muted' }, plan.logline) : null,
     timelineBar(plan),
     (plan.duration_warnings || []).map((w) => h('div', { class: 'tiny', style: { color: 'var(--warn)' } }, w)),
-    h('h3', {}, 'Characters'), plan.characters.map((c) => h('div', { class: 'lrow' }, h('div', { class: 'main' }, h('div', { class: 't small' }, `${c.name} · ${c.age}`), h('div', { class: 's' }, c.identity), c.wardrobe.map((w) => h('div', { class: 'tiny muted' }, `Outfit (${w.key.replace(`${c.key}_`, '')}): ${w.description}`))))),
+    h('h3', {}, 'Characters'), plan.characters.map((c) => h('div', { class: 'lrow' }, h('div', { class: 'main' }, h('div', { class: 't small' }, `${c.name} · ${c.age}`), h('div', { class: 's' }, c.identity), c.body ? h('div', { class: 'tiny muted' }, `Body: ${c.body}`) : null, c.wardrobe.map((w) => h('div', { class: 'tiny muted' }, `Outfit (${w.key.replace(`${c.key}_`, '')}): ${w.description}`)),
+      ['producing', 'review', 'assembling', 'complete'].includes(v.production.status) ? null : h('button', { class: 'btn sm', style: { marginTop: '6px' }, onclick: () => changeLook(c) }, '✎ Change look · غيّر الشكل')))),
     h('h3', {}, 'Locations'), plan.locations.map((l) => h('div', { class: 'lrow' }, h('div', { class: 'main' }, h('div', { class: 't small' }, l.name), h('div', { class: 's' }, [l.description, l.time_of_day, l.light].filter(Boolean).join(' · '))))),
     plan.props.length ? [h('h3', {}, 'Props'), h('div', { class: 'tiny muted' }, plan.props.map((p) => p.name).join(' · '))] : null,
     h('h3', {}, 'Shots'), h('div', { class: 'list' }, plan.shots.map((s) => h('button', { type: 'button', class: 'lrow', onclick: () => edit(s), style: { opacity: s.skipped ? 0.5 : 1 } },
