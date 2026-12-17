@@ -84,7 +84,7 @@ async function episodesForDirector(db, projectId) {
 }
 
 // Records Director token use. Cost uses the Director's listed per-million-token price when known (an estimate).
-async function recordUsage(db, projectId, director, purpose, usage) {
+export async function recordUsage(db, projectId, director, purpose, usage) {
   const list = (Array.isArray(usage) ? usage : [usage]).filter(Boolean);
   const pt = list.reduce((s, u) => s + (u.prompt_tokens ?? u.input_tokens ?? 0), 0);
   const ct = list.reduce((s, u) => s + (u.completion_tokens ?? u.output_tokens ?? 0), 0);

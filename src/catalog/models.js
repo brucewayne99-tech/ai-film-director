@@ -59,6 +59,7 @@ const m = (id, name, provider, tasks, o = {}) => ({
   priceTable: o.priceTable || null,
   price: null,
   playbook: PLAYBOOKS[o.playbook || 'generic'],
+  playbookKey: o.playbook || 'generic',
   notes: o.notes || '',
   liveVerified: false,
 });

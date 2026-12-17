@@ -104,6 +104,57 @@ export const MIGRATIONS = [
       ]);
     },
   },
+  {
+    version: 4, name: 'director knowledge, visual references, specs, feedback, preferences, productions',
+    up: async (db) => {
+      const t = (sql) => db.prepare(sql);
+      await db.batch([
+        // Knowledge library. Seed entries carry seed_key/seed_version; user_edited=1 rows are never overwritten by a reseed.
+        t(`CREATE TABLE IF NOT EXISTS knowledge_sources (id TEXT PRIMARY KEY, key TEXT UNIQUE, title TEXT, url TEXT, publisher TEXT,
+          kind TEXT, license TEXT, reliability TEXT, accessed_at TEXT, check_status TEXT, checked_at TEXT, notes TEXT, created_at TEXT)`),
+        t(`CREATE TABLE IF NOT EXISTS knowledge_entries (id TEXT PRIMARY KEY, domain TEXT, topic TEXT, title TEXT, body TEXT,
+          kind TEXT, tags TEXT, source_id TEXT, confidence REAL, status TEXT, version INTEGER DEFAULT 1, origin TEXT,
+          seed_key TEXT UNIQUE, seed_version INTEGER, user_edited INTEGER DEFAULT 0, ingest_id TEXT, conflict_with TEXT,
+          created_at TEXT, updated_at TEXT)`),
+        t('CREATE INDEX IF NOT EXISTS knowledge_domain ON knowledge_entries (domain, status)'),
+        t(`CREATE TABLE IF NOT EXISTS knowledge_versions (id TEXT PRIMARY KEY, entry_id TEXT, version INTEGER, title TEXT, body TEXT,
+          tags TEXT, status TEXT, changed_by TEXT, created_at TEXT)`),
+        t('CREATE INDEX IF NOT EXISTS knowledge_versions_entry ON knowledge_versions (entry_id, version)'),
+        t(`CREATE TABLE IF NOT EXISTS knowledge_ingests (id TEXT PRIMARY KEY, source_id TEXT, url TEXT, title TEXT, status TEXT,
+          chars INTEGER, entries INTEGER, error TEXT, created_at TEXT, updated_at TEXT)`),
+        // Visual reference library. identity_authority stays 0 unless the owner explicitly assigns that role.
+        t(`CREATE TABLE IF NOT EXISTS visual_refs (id TEXT PRIMARY KEY, url TEXT, media_key TEXT, asset_id TEXT, title TEXT,
+          description TEXT, tags TEXT, category TEXT, region TEXT, style TEXT, lighting TEXT, composition TEXT, subject TEXT,
+          source TEXT, license TEXT, attribution TEXT, status TEXT, identity_authority INTEGER DEFAULT 0, project_id TEXT,
+          character_id TEXT, created_at TEXT, updated_at TEXT)`),
+        t('CREATE INDEX IF NOT EXISTS visual_refs_status ON visual_refs (status, category)'),
+        // Feedback, preferences and compiled specs.
+        t(`CREATE TABLE IF NOT EXISTS creative_specs (id TEXT PRIMARY KEY, project_id TEXT, kind TEXT, request TEXT, spec TEXT,
+          model_id TEXT, compiled TEXT, retrieval TEXT, experts TEXT, director_model TEXT, parent_id TEXT, created_at TEXT)`),
+        t(`CREATE TABLE IF NOT EXISTS feedback (id TEXT PRIMARY KEY, project_id TEXT, spec_id TEXT, job_id TEXT, asset_id TEXT,
+          request TEXT, compiled_prompt TEXT, model_id TEXT, decision TEXT, reasons TEXT, note TEXT, critic TEXT, final_asset_id TEXT,
+          created_at TEXT)`),
+        t('CREATE INDEX IF NOT EXISTS feedback_project ON feedback (project_id, created_at)'),
+        t(`CREATE TABLE IF NOT EXISTS preferences (id TEXT PRIMARY KEY, scope TEXT, project_id TEXT, category TEXT, text TEXT,
+          active INTEGER DEFAULT 1, source_feedback_id TEXT, created_at TEXT, updated_at TEXT)`),
+        // Story-to-film productions.
+        t(`CREATE TABLE IF NOT EXISTS productions (id TEXT PRIMARY KEY, project_id TEXT, episode_id TEXT, title TEXT, story TEXT,
+          target_seconds INTEGER, video_model TEXT, image_model TEXT, status TEXT, stage TEXT, plan TEXT, budget_usd REAL,
+          policy TEXT, approved_at TEXT, spent_usd REAL DEFAULT 0, export_asset_id TEXT, error TEXT, created_at TEXT, updated_at TEXT)`),
+        t(`CREATE TABLE IF NOT EXISTS production_refs (id TEXT PRIMARY KEY, production_id TEXT, ref_key TEXT, kind TEXT, subject TEXT,
+          label TEXT, spec TEXT, prompt TEXT, model_id TEXT, status TEXT, asset_id TEXT, url TEXT, job_id TEXT, version INTEGER DEFAULT 1,
+          parent_id TEXT, depends_on TEXT, stale INTEGER DEFAULT 0, note TEXT, created_at TEXT, updated_at TEXT)`),
+        t('CREATE INDEX IF NOT EXISTS production_refs_prod ON production_refs (production_id, ref_key, version)'),
+        t(`CREATE TABLE IF NOT EXISTS production_shots (id TEXT PRIMARY KEY, production_id TEXT, shot_key TEXT, position INTEGER,
+          scene_key TEXT, data TEXT, seconds INTEGER, clip_id TEXT, ref_keys TEXT, status TEXT, attempts INTEGER DEFAULT 0,
+          stale INTEGER DEFAULT 0, qc TEXT, job_id TEXT, asset_id TEXT, created_at TEXT, updated_at TEXT)`),
+        t('CREATE INDEX IF NOT EXISTS production_shots_prod ON production_shots (production_id, position)'),
+        t(`CREATE TABLE IF NOT EXISTS production_events (id TEXT PRIMARY KEY, production_id TEXT, kind TEXT, message TEXT, data TEXT,
+          created_at TEXT)`),
+        t('CREATE INDEX IF NOT EXISTS production_events_prod ON production_events (production_id, created_at)'),
+      ]);
+    },
+  },
 ];
 
 let ready = null;

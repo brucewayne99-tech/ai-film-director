@@ -15,6 +15,7 @@ import * as CFG from './director/config.js';
 import { upload, serve } from './routes/media.js';
 import { sessionCookie, clearCookie } from './lib/media-auth.js';
 import { DEFAULT_DIRECTOR } from './director/registry.js';
+import * as INTEL from './routes/intelligence.js';
 
 const routes = [];
 const route = (method, pattern, handler, opts = {}) => {
@@ -202,6 +203,9 @@ route('POST', '/api/jobs/:id/refresh', async ({ env, p, ctx }) => {
   return { job: await refreshJob(env, env.DB, ctx, job) };
 });
 route('POST', '/api/media', async ({ env, request }) => upload(request, env), { raw: true });
+
+// Director Intelligence: knowledge, references, compose/compile, critic, feedback, preferences.
+INTEL.register(route, needDb);
 
 async function handle(request, env, ctx) {
   const url = new URL(request.url);
