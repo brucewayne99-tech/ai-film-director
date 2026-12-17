@@ -173,6 +173,9 @@ export function compileSpec(spec, modelOrId, opts = {}) {
   if (a.aspect) settings.aspect = a.aspect;
   if (a.size) settings.size = a.size;
   if (a.note) warnings.push(a.note);
+  // Tier sizes (1K/2K/4K) are a separate documented control from the aspect: pick one so the price is known.
+  const tiers = p.sizes.filter((x) => !ratio(x));
+  if (!settings.size && tiers.length) settings.size = opts.size && tiers.includes(opts.size) ? opts.size : tiers.includes('2K') ? '2K' : tiers[0];
   if (p.video) {
     const want = opts.seconds || spec.video?.duration || 5;
     const d = fitDuration(want, p.duration);
@@ -198,7 +201,7 @@ export function jobInput(compiled) {
   return {
     prompt: compiled.prompt,
     ...(compiled.negative && { negative: compiled.negative }),
-    ...(compiled.references.length && { references: compiled.references }),
+    ...(compiled.references.length && { references: compiled.reference_roles.map((r) => ({ url: r.url, role: r.role })) }),
     ...(compiled.firstFrame && { firstFrame: compiled.firstFrame }),
     ...(compiled.lastFrame && { lastFrame: compiled.lastFrame }),
     ...(s.aspect && { aspect: s.aspect }), ...(s.size && { size: s.size }),

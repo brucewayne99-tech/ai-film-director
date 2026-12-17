@@ -16,6 +16,8 @@ import { upload, serve } from './routes/media.js';
 import { sessionCookie, clearCookie } from './lib/media-auth.js';
 import { DEFAULT_DIRECTOR } from './director/registry.js';
 import * as INTEL from './routes/intelligence.js';
+import * as PROD from './routes/productions.js';
+import { tickActive } from './production/orchestrator.js';
 
 const routes = [];
 const route = (method, pattern, handler, opts = {}) => {
@@ -206,6 +208,8 @@ route('POST', '/api/media', async ({ env, request }) => upload(request, env), { 
 
 // Director Intelligence: knowledge, references, compose/compile, critic, feedback, preferences.
 INTEL.register(route, needDb);
+// Story-to-Film productions.
+PROD.register(route, needDb);
 
 async function handle(request, env, ctx) {
   const url = new URL(request.url);
@@ -235,6 +239,6 @@ export default {
   async scheduled(_event, env, ctx) {
     if (!env.DB || !env.ICREAT_API_KEY) return;
     await ensureSchema(env.DB);
-    ctx.waitUntil(pollActiveJobs(env, env.DB, ctx));
+    ctx.waitUntil(pollActiveJobs(env, env.DB, ctx).then(() => tickActive(env, env.DB)));
   },
 };
