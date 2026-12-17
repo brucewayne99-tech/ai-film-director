@@ -4,7 +4,10 @@
 // Rules for writing entries: describe what to put in a prompt, never infer looks from nationality or ethnicity,
 // keep variation inside every region, and keep all characters adults.
 
-export const PACK_VERSION = 1;
+import { PHOTO_ENTRIES } from './packs-photo.js';
+
+// v2 adds adaptive photorealism (photo categories, skin, lighting, camera, anatomy). Unedited v1 rows are kept as is.
+export const PACK_VERSION = 2;
 
 export const DOMAINS = {
   character: { label: 'Human appearance & character design', expert: 'character_designer' },
@@ -173,4 +176,4 @@ const prompting = [
   G('specific_not_long', 'structure', 'Specific beats long', 'Specific nouns and measurable cues ("85 mm, f/1.8, window light from the left") beat stacks of adjectives ("ultra beautiful, masterpiece, 8k").', 'suggestion', ['specific', 'adjectives', 'prompt quality'], 'studio', 0.85),
 ];
 
-export const SEED_ENTRIES = [...character, ...culture, ...photography, ...lighting, ...fashion, ...locations, ...realism, ...motion, ...continuity, ...prompting];
+export const SEED_ENTRIES = [...character, ...culture, ...photography, ...lighting, ...fashion, ...locations, ...realism, ...motion, ...continuity, ...prompting, ...PHOTO_ENTRIES];

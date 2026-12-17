@@ -55,7 +55,8 @@ test('Retrieval benchmark A–E returns relevant domains and entries', async () 
   assert.ok(A.includes('Abaya styles'));
   assert.ok(!A.includes("Gulf men's everyday dress") || A.indexOf("Gulf men's everyday dress") > 5, 'men\'s dress is not a top match for a woman');
   const B = await top('smartphone selfie in her bedroom');
-  assert.deepEqual(B.slice(0, 2).sort(), ['Authentic selfie', 'Smartphone and UGC look']);
+  assert.ok(B.slice(0, 3).includes('Smartphone front-camera selfie'), B.join(' | '));
+  assert.ok(B.slice(0, 4).some((t) => t === 'Authentic selfie' || t === 'Smartphone and UGC look'), B.join(' | '));
   const C = await top('Saudi university campus environment');
   assert.equal(C[0], 'Saudi university environments');
   const D = await top('cinematic close-up portrait at golden hour');
@@ -130,7 +131,8 @@ test('Spec: minors are refused into adults, targeted revision changes only the a
   assert.equal(s2.camera.lens, '85 mm');
   const d = draftSpec('smartphone selfie of a woman', {});
   assert.equal(d.aspect, '9:16');
-  assert.match(d.camera.lens, /front camera/);
+  assert.match(d.photography.device, /front camera/);
+  assert.match(d.camera.lens, /front lens/);
 });
 
 test('Compose: Manual mode refuses; Director mode retrieves knowledge, sends it to Grok, compiles and stores the spec', async (t) => {

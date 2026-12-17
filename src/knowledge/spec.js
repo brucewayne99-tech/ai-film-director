@@ -3,6 +3,8 @@
 // model-specific prompt. Keeping it structured lets the critic check results field by field and lets a revision
 // change only the fields the owner asked about.
 
+import { BODY_FIELDS, CATEGORIES, analyzeScene, directPhotography } from './photo.js';
+
 const S = (v, max = 600) => (v === undefined || v === null ? '' : String(v).trim().slice(0, max));
 const L = (v, max = 12, each = 200) => (Array.isArray(v) ? v : v ? [v] : []).map((x) => S(x, each)).filter(Boolean).slice(0, max);
 const O = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
@@ -16,18 +18,31 @@ export const SPEC_SCHEMA = `{
   "subjects": [{ "name": "", "role": "main|secondary|background", "age": "adult age range, 21+",
     "identity": { "face": "", "eyes": "", "brows": "", "nose": "", "lips": "", "skin": "depth + undertone + texture", "hair": "", "marks": "", "body": "" },
     "styling": { "wardrobe": "", "makeup": "", "accessories": "" },
+    "physique": { "height": "", "build": "", "shoulders": "", "waist": "", "hips": "", "legs": "", "hands": "", "feet": "", "footwear": "", "fit": "how the clothes fit", "posture": "" },
     "expression": "", "pose": "", "action": "" }],
   "environment": { "location": "", "region": "", "time_of_day": "", "set_dressing": "", "props": [""] },
   "camera": { "shot_size": "", "angle": "", "lens": "", "aperture": "", "composition": "", "movement": "" },
   "lighting": { "setup": "", "quality": "", "direction": "", "color_temperature": "", "mood": "" },
   "color": { "palette": "", "grade": "" },
   "style": { "medium": "photograph|film still|smartphone photo|...", "realism": [""], "aesthetic": "" },
+  "photography": { "category": "front_selfie|rear_phone|social|candid|portrait|editorial|cinematic|documentary|product|architecture|sports|night", "device": "", "distance": "", "shutter": "", "processing": "" },
   "negatives": ["things to avoid"],
   "references": [{ "role": "identity|face|full_body|outfit|hair|location|prop|style|pose|first_frame|last_frame", "url": "", "note": "" }],
   "aspect": "9:16|16:9|1:1|4:5|...",
   "video": { "duration": 5, "start_state": "", "beats": [{ "t": "0-2s", "action": "" }], "camera_motion": "", "end_state": "", "audio": "", "continuity": "what must match the previous/next clip" },
   "assumptions": ["anything you decided that the owner did not say"]
 }`;
+
+const PHOTO_KEYS = ['category', 'label', 'device', 'distance', 'shutter', 'processing', 'light_key', 'framing'];
+function normalizePhotography(raw) {
+  const p = O(raw);
+  const out = Object.fromEntries(PHOTO_KEYS.map((k) => [k, S(p[k], 200)]).filter(([, v]) => v));
+  if (out.category && !CATEGORIES[out.category]) delete out.category;
+  const li = O(p.light);
+  if (Object.keys(li).length) out.light = Object.fromEntries(['source', 'intensity', 'shadows', 'reflections', 'interaction'].map((k) => [k, S(li[k], 200)]).filter(([, v]) => v));
+  if (Array.isArray(p.decisions)) out.decisions = p.decisions.slice(0, 30).map((d) => ({ path: S(O(d).path, 80), label: S(O(d).label, 60), value: S(O(d).value, 400), why: S(O(d).why, 300) }));
+  return out;
+}
 
 export function normalizeSpec(raw, { kind = 'image', request = '' } = {}) {
   const r = O(raw);
@@ -44,6 +59,8 @@ export function normalizeSpec(raw, { kind = 'image', request = '' } = {}) {
       identity: Object.fromEntries(['face', 'eyes', 'brows', 'nose', 'lips', 'skin', 'hair', 'marks', 'body'].map((k) => [k, S(id[k], 300)])),
       styling: { wardrobe: S(st.wardrobe, 500), makeup: S(st.makeup, 300), accessories: S(st.accessories, 300) },
       expression: S(s.expression, 200), pose: S(s.pose, 300), action: S(s.action, 400),
+      physique: Object.fromEntries(BODY_FIELDS.map((k) => [k, S(O(s.physique)[k], 160)]).filter(([, v]) => v)),
+      skin_detail: S(s.skin_detail, 500),
     };
   });
   const env = O(r.environment), cam = O(r.camera), li = O(r.lighting), col = O(r.color), sty = O(r.style), vid = O(r.video);
@@ -62,6 +79,8 @@ export function normalizeSpec(raw, { kind = 'image', request = '' } = {}) {
       .filter((x) => /^https?:\/\//.test(x.url) || x.url.startsWith('/media/')),
     aspect: S(r.aspect, 12),
     assumptions: L(r.assumptions, 10, 240),
+    photography: normalizePhotography(r.photography),
+    locks: L(r.locks, 60, 80),
   };
   if (kind === 'video') {
     spec.video = {
@@ -91,30 +110,24 @@ export function patchSpec(spec, patch, path = '') {
   return { spec: out, changed };
 }
 
-// Deterministic first draft of a spec, used when no Director is available (tests, fallback) and as the base the
-// Director refines. It only restates what the request says plus generic professional defaults; it never invents
-// facial features.
-export function draftSpec(request, { kind = 'image', aspect = '' } = {}) {
+// Deterministic first draft of a spec, used when no Director is available (tests, fallback). It only restates the
+// request; camera, light, skin and style come from the adaptive photography engine (photo.js), never from one fixed
+// look. `direct: false` returns the bare draft so owner answers can be applied before the engine runs.
+export function draftSpec(request, { kind = 'image', aspect = '', direct = true } = {}) {
   const t = String(request || '');
   const low = t.toLowerCase();
-  const person = /\b(woman|man|girl|guy|person|she|he|her|him|lady|model|character)\b/i.test(t);
-  const selfie = /selfie/.test(low), close = /close[\s-]?up|portrait|headshot/.test(low), wide = /\b(wide|establishing|campus|landscape|city)\b/.test(low);
+  const person = /\b(woman|man|girl|guy|person|she|he|her|him|lady|model|character|couple|student|driver)\b/i.test(t);
+  const a = analyzeScene(t, null, { kind });
   const raw = {
     intent: t.slice(0, 300),
-    subjects: person ? [{ name: '', role: 'main', age: /young adult|young/.test(low) ? 'young adult, about 22–28' : 'adult', identity: {}, styling: {}, action: '' }] : [],
-    environment: { location: '' },
-    camera: {
-      shot_size: selfie ? 'arm\'s-length selfie, chest up' : close ? 'close-up' : wide ? 'wide shot' : 'medium shot',
-      angle: selfie ? 'slightly above eye level' : 'eye level',
-      lens: selfie ? 'smartphone front camera, wide' : close ? '85 mm portrait lens' : wide ? '24–35 mm' : '50 mm',
-      aperture: selfie ? 'deep focus' : close ? 'f/1.8, shallow depth of field' : '',
-    },
-    lighting: {}, color: {},
-    style: { medium: selfie || /iphone|smartphone|phone/.test(low) ? 'smartphone photo' : /cinematic|film/.test(low) ? 'cinematic film still' : 'photograph', realism: /realistic|real|natural/.test(low) || person ? ['natural skin texture with visible pores', 'natural hands'] : [] },
+    subjects: person ? [{ name: '', role: 'main', age: /young adult|young/.test(low) ? 'young adult, about 22–28' : 'adult', identity: {}, styling: {}, action: a.action || '' }] : [],
+    environment: { location: a.location || '', time_of_day: a.time || '' },
+    camera: {}, lighting: {}, color: {}, style: { medium: '', realism: [] },
     negatives: person ? ['extra fingers', 'plastic or airbrushed skin', 'distorted face', 'text or watermark'] : ['text or watermark', 'warped geometry'],
-    aspect: aspect || (selfie ? '9:16' : wide ? '16:9' : kind === 'video' ? '16:9' : '4:5'),
-    video: kind === 'video' ? { duration: 5, beats: [{ t: '0-5s', action: t.slice(0, 200) }], camera_motion: 'static or slow push-in' } : undefined,
-    assumptions: ['Drafted without the Director; refine with Grok for specific identity, wardrobe and lighting.'],
+    aspect: aspect || (a.selfie ? '9:16' : a.framing === 'wide' ? '16:9' : a.framing === 'full' ? '4:5' : kind === 'video' ? '16:9' : '4:5'),
+    video: kind === 'video' ? { duration: 5, beats: [{ t: '0-5s', action: t.slice(0, 200) }] } : undefined,
+    assumptions: ['Drafted without the Director from your words; camera, light and skin chosen by the photography engine.'],
   };
-  return normalizeSpec(raw, { kind, request }).spec;
+  const spec = normalizeSpec(raw, { kind, request }).spec;
+  return direct ? directPhotography(spec, analyzeScene(t, spec, { kind }), { seed: t }).spec : spec;
 }

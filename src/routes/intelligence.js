@@ -7,7 +7,7 @@ import * as K from '../knowledge/store.js';
 import * as R from '../knowledge/refs.js';
 import * as F from '../knowledge/feedback.js';
 import { retrieve, retrieveRefs, activePreferences, contextBlock } from '../knowledge/retrieve.js';
-import { compose, revise, recompile } from '../knowledge/compose.js';
+import { compose, brief, revise, recompile } from '../knowledge/compose.js';
 import { critique, visionPrompt } from '../knowledge/critic.js';
 import { ingest } from '../knowledge/ingest.js';
 import { modelProfile } from '../knowledge/compiler.js';
@@ -47,6 +47,7 @@ export function register(route, needDb) {
   }));
   route('GET', '/api/intelligence/domains', async () => ({ domains: Object.entries(DOMAINS).map(([key, d]) => ({ key, ...d })) }));
 
+  route('POST', '/api/intelligence/brief', async ({ env, body }) => brief(env, needDb(env), body), { bodyLimit: 60_000 });
   route('POST', '/api/intelligence/compose', async ({ env, body }) => compose(env, needDb(env), body), { bodyLimit: 60_000 });
   route('POST', '/api/intelligence/revise', async ({ env, body }) => revise(env, needDb(env), body), { bodyLimit: 60_000 });
   route('POST', '/api/intelligence/compile', async ({ body }) => recompile(body.spec || {}, str(body.model_id, 200), { seconds: Number(body.seconds) || undefined, aspect: str(body.aspect, 12) }), { bodyLimit: 60_000 });

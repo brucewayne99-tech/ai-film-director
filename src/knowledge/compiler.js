@@ -5,6 +5,7 @@
 // Manual Mode never reaches this module.
 import { getModel } from '../catalog/models.js';
 import { controlsFor } from '../catalog/adapters.js';
+import { bodyDescription } from './photo.js';
 
 const join = (parts, sep = ', ') => parts.map((p) => String(p || '').trim()).filter(Boolean).join(sep);
 const sentence = (s) => { const t = String(s || '').trim(); return t ? (/[.!?]$/.test(t) ? t : `${t}.`) : ''; };
@@ -65,7 +66,7 @@ export function fitAspect(aspect, p) {
   return { note: '' };
 }
 
-function subjectText(s, i, refRoles) {
+function subjectText(s, i, refRoles, framing) {
   const id = s.identity || {};
   const hasIdentityRef = refRoles.has('identity') || refRoles.has('face');
   const identity = hasIdentityRef
@@ -76,12 +77,14 @@ function subjectText(s, i, refRoles) {
     identity,
     id.hair && `hair: ${id.hair}`,
     id.body,
+    bodyDescription(s.physique || {}, framing || 'medium'),
     s.styling?.wardrobe && `wearing ${s.styling.wardrobe}`,
     s.styling?.makeup && `makeup: ${s.styling.makeup}`,
     s.styling?.accessories,
     s.expression && `expression: ${s.expression}`,
     s.pose,
     s.action,
+    s.skin_detail && `skin: ${s.skin_detail}`,
   ], '; ') || (i === 0 ? 'the main subject' : '');
 }
 
@@ -120,13 +123,15 @@ export function compileSpec(spec, modelOrId, opts = {}) {
     ? `References: ${ordered.map((r, i) => `${cite(i)} controls ${ROLE_TEXT[r.role] || r.role}${r.note ? ` (${r.note})` : ''}`).join('; ')}.`
     : '';
 
-  const subj = (spec.subjects || []).map((s, i) => subjectText(s, i, roles)).filter(Boolean);
+  const ph = spec.photography || {};
+  const subj = (spec.subjects || []).map((s, i) => subjectText(s, i, roles, ph.framing)).filter(Boolean);
   const env = spec.environment || {};
   const cam = spec.camera || {};
   const li = spec.lighting || {};
   const environment = join([env.location, env.region && `(${env.region})`, env.time_of_day, env.set_dressing, env.props?.length && `props: ${env.props.join(', ')}`], ', ');
-  const camera = join([cam.shot_size, cam.angle, cam.lens, cam.aperture, cam.composition]);
-  const light = join([li.setup, li.quality, li.direction, li.color_temperature, li.mood]);
+  const camera = join([cam.shot_size, ph.device, cam.lens, ph.distance, cam.angle, cam.aperture, ph.shutter, cam.composition]);
+  const pl = ph.light || {};
+  const light = join([li.setup, li.quality, li.direction, li.color_temperature, pl.shadows, pl.reflections, pl.interaction, li.mood]);
   const color = join([spec.color?.palette, spec.color?.grade]);
   const style = join([spec.style?.medium, spec.style?.aesthetic, ...(spec.style?.realism || [])]);
 
@@ -151,6 +156,7 @@ export function compileSpec(spec, modelOrId, opts = {}) {
   }
   if (light) parts.push(sentence(`Lighting: ${light}`));
   if (color) parts.push(sentence(`Color: ${color}`));
+  if (ph.processing) parts.push(sentence(`Processing: ${ph.processing}`));
   const realism = (spec.style?.realism || []).join(', ');
   if (realism && !style.includes(realism)) parts.push(sentence(realism));
   else if (spec.style?.aesthetic) parts.push(sentence(`Style: ${spec.style.aesthetic}`));
