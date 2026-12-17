@@ -415,7 +415,8 @@ export function directPhotography(spec0, analysis, { locks = [], seed = '' } = {
   fill('photography.shutter', cam.shutter, 'Motion', cam.why.shutter);
   fill('camera.composition', cam.composition, 'Composition', cam.why.composition);
   if (a.kind === 'video' && !a.explicit.movement) fill('camera.movement', cam.movement, 'Camera movement', cam.why.movement);
-  fill('photography.processing', cam.processing, 'Processing', cam.why.processing);
+  if (a.beauty && !cat.phone) cam.processing = 'polished high-end beauty retouch that keeps fine skin texture';
+  fill('photography.processing', cam.processing, 'Processing', a.beauty ? 'You asked for a beautiful look.' : cam.why.processing);
   if (!spec.camera.shot_size && !locked('camera.shot_size')) {
     const size = { detail: 'extreme close-up', close: 'close-up', 'medium-close': 'medium close-up', medium: 'medium shot', full: 'full-length shot', wide: 'wide shot' }[a.framing];
     fill('camera.shot_size', size, 'Framing', 'From what the scene needs to show.');

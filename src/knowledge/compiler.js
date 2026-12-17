@@ -88,6 +88,27 @@ function subjectText(s, i, refRoles, framing) {
   ], '; ') || (i === 0 ? 'the main subject' : '');
 }
 
+const POSITIVE = { 'extra fingers': 'natural hands with five well-formed fingers', 'plastic or airbrushed skin': 'real skin texture', 'plastic skin': 'real skin texture', 'distorted face': 'a natural, well-proportioned face', 'text or watermark': 'no text anywhere in the image', text: 'no text anywhere in the image', 'warped geometry': 'straight, true architectural lines', people: 'no people in the scene' };
+function proseForHy({ spec, subj, environment, camera, light, color, refLine, ph }) {
+  const cap = (t) => (t ? t[0].toUpperCase() + t.slice(1) : '');
+  const medium = spec.style?.medium || 'photograph';
+  const lead = subj.length
+    ? `A ${medium} of ${subj.map((x) => x.replace(/; /g, ', ').replace(/^adult\b/, 'an adult').replace(/^(young adult)/, 'a $1')).join(', and ')}${environment ? `, in ${environment}` : ''}.`
+    : `A ${medium} of ${environment || spec.intent || 'the scene'}.`;
+  const style = [spec.style?.aesthetic, ...(spec.style?.realism || []), ph.processing].filter(Boolean).join(', ');
+  const good = [...new Set((spec.negatives || []).map((n) => POSITIVE[n]).filter(Boolean))];
+  return [
+    lead,
+    style ? `${cap(style)}, highly detailed and photorealistic.` : 'Highly detailed and photorealistic.',
+    camera ? `Composition and perspective: ${camera}.` : '',
+    light ? `Lighting and atmosphere: ${light}.` : '',
+    color ? `Color: ${color}.` : '',
+    good.length ? `${cap(good.join(', '))}.` : '',
+    refLine,
+    spec.subjects?.length ? 'All people shown are adults.' : '',
+  ].filter(Boolean).join(' ').replace(/\.\./g, '.');
+}
+
 // Compile a spec for one model. Returns the prompt, settings and a list of what was adapted and why.
 export function compileSpec(spec, modelOrId, opts = {}) {
   const p = modelProfile(modelOrId);
@@ -172,6 +193,9 @@ export function compileSpec(spec, modelOrId, opts = {}) {
   if (spec.subjects?.length) parts.push('All people shown are adults.');
 
   let prompt = parts.filter(Boolean).join(' ');
+  // HunyuanImage: one flowing paragraph (subject and scene, style, composition, light, camera), no field labels and
+  // no "Avoid" list, because it reads prompts as natural language and has no negative field.
+  if (p.playbook === 'hy-image') prompt = proseForHy({ spec, subj, environment, camera, light, color, refLine, ph }) || prompt;
   if (prompt.length > p.promptMax) { prompt = prompt.slice(0, p.promptMax); warnings.push(`Prompt shortened to ${p.promptMax} characters for ${p.name}.`); }
 
   const settings = {};
