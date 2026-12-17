@@ -92,3 +92,24 @@ test('References with an unpriced image model are held (nothing submitted) until
   assert.ok(r2.data.submitted.length >= 1, JSON.stringify(r2.data.held));
   assert.ok(r2.data.waiting.length >= 1, 'outfits wait for the approved face');
 });
+
+test('A reference refused at submission shows iCreat\'s reason, and the image model can be switched', async (t) => {
+  const env = makeEnv();
+  const api = client(env, await signIn(env));
+  mockICreat(t, {
+    [`${API}chat/completions`]: () => ({ choices: [{ message: { content: JSON.stringify({ plan: PLAN }) } }] }),
+    [`${API}task/submit/`]: () => Response.json({ error: { message: 'size not supported' } }, { status: 400 }),
+  });
+  const { data } = await api('POST', '/api/projects', { title: 'F' });
+  const p = await api('POST', '/api/productions', { project_id: data.project.id, story: 'A woman wakes up and drives to university.', target_seconds: 20, video_model: 'bytedance/seedance-2-0-fast', image_model: 'google/gemini-3-pro-image' });
+  const id = p.data.production.id;
+  await api('POST', `/api/productions/${id}/plan`, {});
+  const r = await api('POST', `/api/productions/${id}/references`, { confirm: true, budget_usd: 2 });
+  const failed = r.data.refs.filter((x) => x.status === 'failed');
+  assert.ok(failed.length >= 1, JSON.stringify(r.data.refs.map((x) => x.status)));
+  assert.match(failed[0].note, /size not supported/);
+  const u = await api('PUT', `/api/productions/${id}/settings`, { image_model: 'hy-image-3.5-preview-global' });
+  assert.equal(u.status, 200, JSON.stringify(u.data));
+  assert.equal(u.data.production.image_model, 'hy-image-3.5-preview-global');
+  assert.ok(u.data.refs.filter((x) => x.status !== 'approved').every((x) => x.model_id === 'hy-image-3.5-preview-global'));
+});

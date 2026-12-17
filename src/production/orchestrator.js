@@ -109,6 +109,14 @@ export async function updateSettings(db, id, body) {
     policy.resolution = f.value; note = f.note;
     await event(db, id, 'settings', `Video quality set to ${f.value}${['producing', 'review'].includes(prod.status) ? ' for clips not made yet' : ''}.${note ? ` ${note}` : ''}`);
   }
+  if (body.image_model !== undefined) {
+    const m = getModel(str(body.image_model, 200));
+    if (!m || m.status === 'listed' || !m.tasks.some((t) => t.includes('image'))) throw bad('Choose an integrated image model for references');
+    await setProd(db, id, { image_model: m.id });
+    // References not approved yet use the new model for their next take; approved ones stay as they are.
+    await run(db, "UPDATE production_refs SET model_id = ?, updated_at = ? WHERE production_id = ? AND status NOT IN ('approved', 'superseded', 'generating')", m.id, now(), id);
+    await event(db, id, 'settings', `Reference image model set to ${m.name}.`);
+  }
   await setProd(db, id, { policy });
   return { ...(await view(db, id)), note };
 }
@@ -343,7 +351,7 @@ export async function generateRefs(env, db, id, body, origin) {
     if (spent.refs_usd + (est || 0) > budget + 1e-9) { held.push({ ref_key: row.ref_key, reason: 'reference budget reached' }); continue; }
     try {
       const { job } = await createJob(env, db, { idemKey: `prod:${id}:ref:${row.ref_key}:v${row.version}`, projectId: prod.project_id, mode: 'director', purpose: 'reference', modelId: image.id, input, origin, allowOverLimit: Boolean(body.allow_over_limit) });
-      await run(db, "UPDATE production_refs SET status = ?, job_id = ?, prompt = ?, updated_at = ? WHERE id = ?", job.status === 'failed' ? 'failed' : 'generating', job.id, compiled.prompt, now(), row.id);
+      await run(db, "UPDATE production_refs SET status = ?, job_id = ?, prompt = ?, note = ?, updated_at = ? WHERE id = ?", job.status === 'failed' ? 'failed' : 'generating', job.id, compiled.prompt, job.status === 'failed' ? String(job.error || 'iCreat refused the request').slice(0, 300) : null, now(), row.id);
       submitted.push(row.ref_key);
     } catch (e) {
       if (e.status === 402) { held.push({ ref_key: row.ref_key, reason: e.message }); break; }

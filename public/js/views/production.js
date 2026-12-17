@@ -142,7 +142,25 @@ function refsSection(v, act, reload) {
     h('div', { class: 'mgrid' }, v.refs.map((r) => h('button', { type: 'button', class: 'mcard', onclick: () => refSheet(v, r, reload) },
       h('div', { class: 'thumb' }, r.url ? h('img', { src: r.url, loading: 'lazy', alt: '' }) : h('div', { class: 'placeholder', style: { height: '100%', borderRadius: 0 } }, r.status === 'generating' ? '…' : r.kind),
         h('span', { class: 'chip state', style: { background: 'rgba(0,0,0,.7)' } }, r.stale ? 'out of date' : (REF_STATE[r.status] || [r.status])[0])),
-      h('div', { class: 'meta' }, h('div', { class: 't clamp2' }, r.label), h('div', { class: 's' }, `v${r.version}${r.depends_on.length ? ` · needs ${r.depends_on.length}` : ''}`))))));
+      h('div', { class: 'meta' }, h('div', { class: 't clamp2' }, r.label), h('div', { class: 's' }, `v${r.version}${r.depends_on.length ? ` · needs ${r.depends_on.length}` : ''}`),
+        r.status === 'failed' && r.note ? h('div', { class: 'tiny clamp2', style: { color: 'var(--err)' } }, r.note) : null)))),
+    imageModelRow(v, reload));
+}
+
+// Image model used for references not approved yet (switch when a model keeps failing).
+function imageModelRow(v, reload) {
+  if (v.summary.refs_ready || ['producing', 'review', 'assembling', 'complete'].includes(v.production.status)) return null;
+  const btn = h('button', { class: 'btn sm' }, 'Change image model');
+  btn.onclick = async () => {
+    const cat = await loadCatalog();
+    const images = cat.models.filter((m) => m.verification !== 'unavailable' && !isVideoModel(m));
+    const pick = modelPicker(images, v.production.image_model, { title: 'Image model for references' });
+    const ok = await ask(h('div', { class: 'stack-sm' }, h('div', { class: 'small' }, 'References that are not approved yet will use this model next time. Approved ones stay as they are. Nothing is generated now.'), pick), { ok: 'Use this model' });
+    if (!ok) return;
+    try { await api('PUT', `/api/productions/${v.production.id}/settings`, { image_model: pick.value }); toast('Image model changed', 'ok'); } catch (e) { toast(e.message, 'err'); }
+    reload();
+  };
+  return h('div', { class: 'row between', style: { marginTop: '10px', gap: '8px', flexWrap: 'wrap' } }, h('span', { class: 'tiny muted' }, `Image model: ${v.production.image_model}`), btn);
 }
 
 // Video quality for this film; applies to clips not made yet. Each change shows the new cost estimate.
