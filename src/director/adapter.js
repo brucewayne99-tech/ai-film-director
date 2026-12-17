@@ -54,7 +54,18 @@ export async function directorCall(client, director, system, messages, { strateg
     const data = await client.messages(anthropicBody(director, system, messages, strategy === 'json' ? 'text' : strategy));
     return { read: () => readAnthropic(data, strategy), text: anthropicText(data), usage: data.usage || null };
   }
-  const data = await client.chat(requestBody(director, [{ role: 'system', content: system }, ...messages], strategy));
+  const body = requestBody(director, [{ role: 'system', content: system }, ...messages], strategy);
+  // Stream when the model's page says it can (keeps long replies alive through iCreat's gateway).
+  const stream = director.caps?.streaming === true && typeof client.chatStream === 'function';
+  let data;
+  try {
+    data = stream ? await client.chatStream(body) : await client.chat(body);
+  } catch (e) {
+    // One more try on a gateway error (502/503/504): these come from iCreat's front door, not from a reply.
+    // Director calls are short text calls, never generations, so a single retry cannot buy images or video.
+    if (![502, 503, 504].includes(e.status)) throw e;
+    data = stream ? await client.chatStream(body) : await client.chat(body);
+  }
   return { read: () => readReply(data, strategy), text: data?.choices?.[0]?.message?.content || '', usage: data.usage || null };
 }
 

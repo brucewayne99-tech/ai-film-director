@@ -20,6 +20,8 @@ import { strategyFor, directorCall } from '../director/adapter.js';
 import { retrieve, contextBlock, activePreferences } from '../knowledge/retrieve.js';
 import { compileSpec, jobInput, modelProfile } from '../knowledge/compiler.js';
 import { analyzeScene, directPhotography } from '../knowledge/photo.js';
+import { getModes } from '../routes/studio.js';
+import { loadProject } from '../lib/store.js';
 
 // Same adaptive photography engine as the Studio: fills camera, light, skin and body detail the plan left open,
 // per shot, so each shot gets its own plausible setup and skin wording does not repeat.
@@ -110,7 +112,10 @@ export async function planProduction(env, db, id, opts = {}) {
   let raw, explanation = '';
   if (opts.planner) raw = await opts.planner(prod.story);
   else {
-    const d = await getDirector(db, str(opts.director_model, 200) || null);
+    // The project's own Director (Movie maker choice, else the project's Director), not the global default.
+    const modes = await getModes(db, prod.project_id).catch(() => null);
+    const bundle = await loadProject(db, prod.project_id).catch(() => null);
+    const d = await getDirector(db, str(opts.director_model, 200) || modes?.directors?.video || bundle?.project.director_model || null);
     const cfg = await effectiveConfig(db, prod.project_id, d.model_id);
     const retrieval = await retrieve(db, prod.story, { kind: 'video', limit: 14 });
     const experts = selectExperts(retrieval.domains, 'video');
@@ -119,6 +124,7 @@ export async function planProduction(env, db, id, opts = {}) {
     const context = [
       `Target length: ${prod.target_seconds}s. Video model: ${video.name}, clip length ${video.duration?.fixed ? `${video.duration.fixed}s fixed` : `${video.duration?.min}–${video.duration?.max}s`}, references per clip: ${video.maxRefs}.`,
       contextBlock({ entries: retrieval.entries, preferences: prefs }),
+      bundle?.project.spicy && cfg.spicy ? `SPICY MODE (owner's instructions):\n${cfg.spicy}` : '',
       `STORY IDEA:\n${prod.story}`,
       opts.notes ? `OWNER NOTES FOR THIS PLAN:\n${str(opts.notes, 2000)}` : '',
     ].filter(Boolean).join('\n\n');

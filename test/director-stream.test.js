@@ -1,0 +1,54 @@
+// Director calls: streaming replies are assembled, a gateway 502 gets exactly one retry, and Story to Film plans
+// with the project's own Director. All provider traffic is mocked.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { makeEnv, signIn, client, mockICreat } from './helpers.js';
+import { icreat } from '../src/lib/icreat.js';
+import { directorCall } from '../src/director/adapter.js';
+import { PLAN } from './fixtures/saudi-plan.js';
+
+const API = 'https://api.icreat.ai/v1/';
+const sse = (chunks) => new Response(chunks.map((c) => `data: ${typeof c === 'string' ? c : JSON.stringify(c)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } });
+const grok = { model_id: 'grok-4.6', protocol: 'openai', caps: { streaming: true }, params: {} };
+
+test('Streaming Director reply is assembled into one message with usage', async (t) => {
+  const calls = mockICreat(t, { [`${API}chat/completions`]: () => sse([
+    { choices: [{ delta: { content: '{"plan": {"a":' } }] }, { choices: [{ delta: { content: ' 1}}' } }] },
+    { choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 } }, '[DONE]',
+  ]) });
+  const res = await directorCall(icreat({ ICREAT_API_KEY: 'k' }), grok, 'sys', [{ role: 'user', content: 'x' }], { strategy: 'text' });
+  assert.deepEqual(res.read(), { plan: { a: 1 } });
+  assert.equal(res.usage.completion_tokens, 5);
+  assert.equal(calls[0].body.stream, true);
+});
+
+test('A gateway 502 is retried once, then reported; other errors are not retried', async (t) => {
+  let n = 0;
+  const calls = mockICreat(t, { [`${API}chat/completions`]: () => (++n === 1 ? new Response('error code: 502', { status: 502 }) : Response.json({ choices: [{ message: { content: '{"ok":true}' } }] })) });
+  const res = await directorCall(icreat({ ICREAT_API_KEY: 'k' }), grok, 'sys', [{ role: 'user', content: 'x' }]);
+  assert.deepEqual(res.read(), { ok: true });
+  assert.equal(calls.length, 2);
+  t.mock.restoreAll();
+  const c2 = mockICreat(t, { [`${API}chat/completions`]: () => new Response('error code: 502', { status: 502 }) });
+  await assert.rejects(directorCall(icreat({ ICREAT_API_KEY: 'k' }), grok, 's', []), /502/);
+  assert.equal(c2.length, 2, 'only one retry');
+  t.mock.restoreAll();
+  const c3 = mockICreat(t, { [`${API}chat/completions`]: () => Response.json({ error: { message: 'bad key' } }, { status: 401 }) });
+  await assert.rejects(directorCall(icreat({ ICREAT_API_KEY: 'k' }), grok, 's', []), /401/);
+  assert.equal(c3.length, 1);
+});
+
+test('Story to Film plans with the project\'s chosen Director and never generates', async (t) => {
+  const env = makeEnv();
+  const api = client(env, await signIn(env));
+  const calls = mockICreat(t, { [`${API}chat/completions`]: () => ({ choices: [{ message: { content: JSON.stringify({ plan: PLAN, explanation: 'ok' }) } }] }) });
+  const { data } = await api('POST', '/api/projects', { title: 'P' });
+  const pid = data.project.id;
+  await api('PUT', '/api/modes', { project_id: pid, kind: 'video', director: 'glm-5.4' });
+  const p = await api('POST', '/api/productions', { project_id: pid, story: 'A woman wakes up and drives to university.', target_seconds: 20, video_model: 'bytedance/seedance-2-0-fast', image_model: 'google/gemini-3-pro-image' });
+  assert.equal(p.status, 200, JSON.stringify(p.data));
+  const r = await api('POST', `/api/productions/${p.data.production.id}/plan`, {});
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(calls.find((c) => c.url.includes('chat/completions')).body.model, 'glm-5.4');
+  assert.equal(calls.filter((c) => c.url.includes('task/submit')).length, 0);
+});
