@@ -71,3 +71,24 @@ test('Story to Film video quality: chosen at creation, changeable later, fitted 
   assert.match(u.data.cost.resolution, /1080/i);
   assert.equal(calls.length, 0, 'changing quality calls nothing');
 });
+
+test('References with an unpriced image model are held (nothing submitted) until the owner sets a price', async (t) => {
+  const env = makeEnv();
+  const api = client(env, await signIn(env));
+  const calls = mockICreat(t, {
+    [`${API}chat/completions`]: () => ({ choices: [{ message: { content: JSON.stringify({ plan: PLAN }) } }] }),
+    [`${API}task/submit/`]: () => ({ task_id: 'tk1' }),
+  });
+  const { data } = await api('POST', '/api/projects', { title: 'H' });
+  const p = await api('POST', '/api/productions', { project_id: data.project.id, story: 'A woman wakes up and drives to university.', target_seconds: 20, video_model: 'bytedance/seedance-2-0-fast', image_model: 'hy-image-3.5-preview-global' });
+  const id = p.data.production.id;
+  assert.equal((await api('POST', `/api/productions/${id}/plan`, {})).status, 200);
+  const r1 = await api('POST', `/api/productions/${id}/references`, { confirm: true, budget_usd: 2 });
+  assert.equal(r1.data.submitted.length, 0);
+  assert.equal(r1.data.held[0].reason, 'price unknown');
+  assert.equal(calls.filter((c) => c.url.includes('task/submit')).length, 0, 'no paid call without a price');
+  await api('PUT', '/api/pricing/hy-image-3.5-preview-global', { price: 0.05, unit: 'image' });
+  const r2 = await api('POST', `/api/productions/${id}/references`, { confirm: true, budget_usd: 2 });
+  assert.ok(r2.data.submitted.length >= 1, JSON.stringify(r2.data.held));
+  assert.ok(r2.data.waiting.length >= 1, 'outfits wait for the approved face');
+});

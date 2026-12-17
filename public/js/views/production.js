@@ -238,11 +238,28 @@ export async function productionView() {
       plan: h('button', { class: 'btn sm primary', onclick: (ev) => guard(ev.currentTarget, async () => { await api('POST', `/api/productions/${pid}/plan`, {}); reload(); }) }, '✦ Plan with the Director'),
       refs: h('button', { class: 'btn sm primary', onclick: async () => {
         const items = v.cost.items.filter((i) => i.type === 'reference');
+        const unknown = items.some((i) => i.usd == null);
         const total = items.reduce((n, i) => n + (i.usd || 0), 0);
         const budget = h('input', { type: 'number', min: 0, step: '0.5', value: Math.ceil((total * 2 + 0.5) * 2) / 2 });
-        const ok = await ask(h('div', { class: 'stack-sm' }, h('div', {}, `Create ${items.length} reference image(s) with ${v.production.image_model}. Estimate ${usd(total)}${items.some((i) => i.usd == null) ? ' (some prices unknown)' : ''}. Images that depend on the approved face are made after you approve it.`), field('Maximum for references (USD), including retakes', budget)), { ok: 'Create references' });
+        // iCreat publishes no price for some models; the owner's own price keeps the budget meaningful.
+        const price = h('input', { type: 'number', min: 0, step: '0.001', placeholder: 'e.g. 0.05' });
+        const ok = await ask(h('div', { class: 'stack-sm' },
+          h('div', {}, `Create ${items.length} reference image(s) with ${v.production.image_model}. ${unknown ? 'iCreat does not publish a price for this image model.' : `Estimate ${usd(total)}.`} Faces are made first; outfits and full-body images are made after you approve the face.`),
+          unknown ? field('Price of one image on your iCreat bill (USD)', price) : null,
+          unknown ? h('div', { class: 'tiny muted' }, 'Saved as your price for this model (Settings → Limits & prices) so estimates and the budget below work. Without it nothing is made.') : null,
+          field('Maximum for references (USD), including retakes', budget)), { ok: 'Create references' });
         if (!ok) return;
-        try { await api('POST', `/api/productions/${pid}/references`, { confirm: true, budget_usd: Number(budget.value) }); toast('References are being created', 'ok'); } catch (e) { toast(e.message, 'err'); }
+        try {
+          if (unknown) {
+            if (!(Number(price.value) > 0)) throw new Error('Enter the price of one image first. Nothing was made.');
+            await api('PUT', `/api/pricing/${encodeURIComponent(v.production.image_model)}`, { price: Number(price.value), unit: 'image', note: 'Entered in Story to Film' });
+          }
+          const r = await api('POST', `/api/productions/${pid}/references`, { confirm: true, budget_usd: Number(budget.value) });
+          const why = { 'price unknown': 'this image model has no price', 'reference budget reached': 'the budget is too low' };
+          if (r.submitted.length) toast(`${r.submitted.length} reference image(s) are being made${r.waiting.length ? `; ${r.waiting.length} wait for the approved face` : ''}.`, 'ok');
+          else if (r.held.length) toast(`Nothing was made: ${why[r.held[0].reason] || r.held[0].reason}. No credits were used for images.`, 'err');
+          else toast('Nothing to make right now.', 'ok');
+        } catch (e) { toast(e.message, 'err'); }
         reload();
       } }, '▧ Create references'),
       start: h('button', { class: 'btn sm primary', onclick: async () => {
