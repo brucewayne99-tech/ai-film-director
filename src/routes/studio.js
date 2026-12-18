@@ -62,3 +62,13 @@ export async function assistPrompt(env, db, body) {
 }
 
 export { first };
+
+// Small key/value settings (e.g. which regional profiles the owner has reviewed).
+export async function getPref(db, scope, key) {
+  const r = await first(db, 'SELECT value FROM prefs WHERE scope = ? AND key = ?', scope, key);
+  try { return r?.value ? JSON.parse(r.value) : null; } catch { return r?.value || null; }
+}
+export async function setPref(db, scope, key, value) {
+  if (value == null) { await run(db, 'DELETE FROM prefs WHERE scope = ? AND key = ?', scope, key); return; }
+  await run(db, 'INSERT INTO prefs (scope, key, value) VALUES (?, ?, ?) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value', scope, key, value);
+}

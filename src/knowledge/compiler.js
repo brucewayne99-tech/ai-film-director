@@ -6,6 +6,7 @@
 import { getModel } from '../catalog/models.js';
 import { controlsFor } from '../catalog/adapters.js';
 import { bodyDescription } from './photo.js';
+import { anchor as identityAnchor, styleKey, MODEL_STYLES } from './phrasebook.js';
 
 const join = (parts, sep = ', ') => parts.map((p) => String(p || '').trim()).filter(Boolean).join(sep);
 const sentence = (s) => { const t = String(s || '').trim(); return t ? (/[.!?]$/.test(t) ? t : `${t}.`) : ''; };
@@ -66,7 +67,7 @@ export function fitAspect(aspect, p) {
   return { note: '' };
 }
 
-function subjectText(s, i, refRoles, framing) {
+function subjectText(s, i, refRoles, framing, { skipAge = false } = {}) {
   const id = s.identity || {};
   const hasIdentityRef = refRoles.has('identity') || refRoles.has('face');
   const identity = hasIdentityRef
@@ -74,7 +75,7 @@ function subjectText(s, i, refRoles, framing) {
     : join([id.face, id.eyes && `${id.eyes} eyes`.replace(/eyes eyes$/, 'eyes'), id.brows, id.nose, id.lips, id.skin, id.marks]);
   return join([
     // Age goes first so the image model does not age the person up; skipped when the look text already states it.
-    join([s.name, s.age && !/year-old|in her (early|mid|late) twenties/i.test(identity) && `${s.age}`], ', '),
+    join([s.name, !skipAge && s.age && !/year-old|in her (early|mid|late) twenties/i.test(identity) && `${s.age}`], ', '),
     identity,
     id.hair && `hair: ${id.hair}`,
     id.body,
@@ -90,10 +91,12 @@ function subjectText(s, i, refRoles, framing) {
 }
 
 const POSITIVE = { 'extra fingers': 'natural hands with five well-formed fingers', 'plastic or airbrushed skin': 'real skin texture', 'plastic skin': 'real skin texture', 'distorted face': 'a natural, well-proportioned face', 'text or watermark': 'no text anywhere in the image', text: 'no text anywhere in the image', 'warped geometry': 'straight, true architectural lines', people: 'no people in the scene' };
-function proseForHy({ spec, subj, environment, camera, light, color, refLine, ph }) {
+function proseForHy({ spec, subj, environment, camera, light, color, refLine, ph, anchored = false }) {
   const cap = (t) => (t ? t[0].toUpperCase() + t.slice(1) : '');
   const medium = spec.style?.medium || 'photograph';
-  const lead = subj.length
+  const lead = anchored
+    ? `A ${medium}${environment ? ` in ${environment}` : ''}.${subj.length ? ` ${subj.map((x) => sentence(x.replace(/; /g, ', '))).join(' ')}` : ''}`
+    : subj.length
     ? `A ${medium} of ${subj.map((x) => x.replace(/; /g, ', ').replace(/^adult\b/, 'an adult').replace(/^(young adult)/, 'a $1').replace(/^(strikingly|beautiful|young|\d+-year-old)\b/, 'a $1')).join(', and ')}${environment ? `, in ${environment}` : ''}.`
     : `A ${medium} of ${environment || spec.intent || 'the scene'}.`;
   const style = [spec.style?.aesthetic, ...(spec.style?.realism || []), ph.processing].filter(Boolean).join(', ');
@@ -146,7 +149,15 @@ export function compileSpec(spec, modelOrId, opts = {}) {
     : '';
 
   const ph = spec.photography || {};
-  const subj = (spec.subjects || []).map((s, i) => subjectText(s, i, roles, ph.framing)).filter(Boolean);
+  // With an identity anchor the main subject's age is already stated first, so it is not repeated.
+  const anchored = Boolean(opts.contract?.items?.some((it) => it.attribute === 'age'));
+  const pron = opts.contract?.gender === 'man' ? 'He' : opts.contract?.gender === 'woman' ? 'She' : 'They';
+  const subj = (spec.subjects || []).map((s, i) => {
+    const t = subjectText(s, i, roles, ph.framing, { skipAge: anchored && i === 0 });
+    if (!(anchored && i === 0)) return t;
+    if (!t || t === 'the main subject') return '';
+    return /^wearing\b/.test(t) ? `${pron} ${pron === 'They' ? 'are' : 'is'} ${t}` : `${t[0].toUpperCase()}${t.slice(1)}`;
+  }).filter(Boolean);
   const env = spec.environment || {};
   const cam = spec.camera || {};
   const li = spec.lighting || {};
@@ -193,10 +204,18 @@ export function compileSpec(spec, modelOrId, opts = {}) {
   }
   if (spec.subjects?.length) parts.push('All people shown are adults.');
 
+  // Identity anchor (Visual Director): when a contract is given, every Critical trait of the main subject opens the
+  // prompt in plain visible words, in this model's phrasebook wording. Without a contract nothing changes.
+  const model = typeof modelOrId === 'string' ? null : modelOrId;
+  const anc = opts.contract ? identityAnchor(opts.contract, model || { id: p.id, playbook: p.playbook }, opts.variants || {}) : null;
+  if (anc?.lead) parts.splice(p.refSyntax === 'at-image' && refLine ? 1 : 0, 0, anc.lead);
   let prompt = parts.filter(Boolean).join(' ');
   // HunyuanImage: one flowing paragraph (subject and scene, style, composition, light, camera), no field labels and
   // no "Avoid" list, because it reads prompts as natural language and has no negative field.
-  if (p.playbook === 'hy-image') prompt = proseForHy({ spec, subj, environment, camera, light, color, refLine, ph }) || prompt;
+  if (p.playbook === 'hy-image') {
+    const prose = proseForHy({ spec, subj, environment, camera, light, color, refLine, ph, anchored: Boolean(anc?.lead) });
+    if (prose) prompt = anc?.lead ? [anc.lead, prose.replace(/ All people shown are adults\.$/, ''), anc.restate, spec.subjects?.length ? 'All people shown are adults.' : ''].filter(Boolean).join(' ') : prose;
+  }
   if (prompt.length > p.promptMax) { prompt = prompt.slice(0, p.promptMax); warnings.push(`Prompt shortened to ${p.promptMax} characters for ${p.name}.`); }
 
   const settings = {};
@@ -218,8 +237,20 @@ export function compileSpec(spec, modelOrId, opts = {}) {
   }
   if (p.status === 'beta') warnings.push(`${p.name} is marked beta in the catalog: its request format is partly documented.`);
 
+  // Qwen Image: prompt_extend and negative_prompt exist in Alibaba's API but iCreat does not document them, so they
+  // are only included when explicitly asked for (benchmark / owner switch), never by default.
+  let providerOptions = null;
+  if (opts.qwenOptions && styleKey({ id: p.id, playbook: p.playbook }) === 'qwen') {
+    providerOptions = {};
+    if (typeof opts.qwenOptions.prompt_extend === 'boolean') providerOptions.prompt_extend = opts.qwenOptions.prompt_extend;
+    if (opts.qwenOptions.negative_prompt) providerOptions.negative_prompt = String(opts.qwenOptions.negative_prompt).slice(0, 500);
+    warnings.push('Experimental Qwen options are on (not documented by iCreat): results must be checked.');
+  }
+  const sk = styleKey({ id: p.id, playbook: p.playbook });
   return {
     model_id: p.id, model_name: p.name, playbook: p.playbook, prompt, negative,
+    phrasebook: { key: sk, ...MODEL_STYLES[sk] }, anchor: anc, subject_texts: subj,
+    ...(providerOptions && { provider_options: providerOptions }),
     references: ordered.map((r) => r.url), reference_roles: ordered.map((r, i) => ({ index: i + 1, cite: cite(i), role: r.role, url: r.url })),
     firstFrame, lastFrame, settings, warnings,
     profile: { maxRefs: p.maxRefs, negative: p.negative, firstFrame: p.firstFrame, lastFrame: p.lastFrame, duration: p.duration, aspects: p.aspects, sizes: p.sizes, refSyntax: p.refSyntax },
@@ -238,5 +269,6 @@ export function jobInput(compiled) {
     ...(s.aspect && { aspect: s.aspect }), ...(s.size && { size: s.size }),
     ...(s.duration && { duration: s.duration }), ...(s.resolution && { resolution: s.resolution }),
     ...(s.audio !== undefined && { audio: s.audio }),
+    ...(compiled.provider_options && { qwen_options: compiled.provider_options }),
   };
 }

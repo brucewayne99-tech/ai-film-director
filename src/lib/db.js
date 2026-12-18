@@ -155,6 +155,31 @@ export const MIGRATIONS = [
       ]);
     },
   },
+  {
+    version: 5, name: 'visual director: scoped corrections, phrasebook stats, identity benchmark, spec contract',
+    up: async (db) => {
+      const t = (sql) => db.prepare(sql);
+      await db.batch([
+        // A correction is a scoped rule: subject category + attribute + model (+ optional context and project).
+        t(`CREATE TABLE IF NOT EXISTS correction_rules (id TEXT PRIMARY KEY, gender TEXT, region TEXT, age_band TEXT, attribute TEXT,
+          model_id TEXT, context TEXT, project_id TEXT, value TEXT, avoid TEXT, note TEXT, status TEXT DEFAULT 'active',
+          applied INTEGER DEFAULT 0, failed_after INTEGER DEFAULT 0, ok_models TEXT, source_feedback_id TEXT, spec_id TEXT,
+          created_at TEXT, updated_at TEXT)`),
+        t('CREATE INDEX IF NOT EXISTS correction_rules_match ON correction_rules (status, gender, region)'),
+        // Phrasebook results per model, attribute and wording variant. simulated=1 rows come from simulated runs and
+        // are never mixed into real numbers.
+        t(`CREATE TABLE IF NOT EXISTS phrase_stats (model_id TEXT, attribute TEXT, variant INTEGER, simulated INTEGER DEFAULT 0,
+          hits INTEGER DEFAULT 0, misses INTEGER DEFAULT 0, updated_at TEXT, PRIMARY KEY (model_id, attribute, variant, simulated))`),
+        t(`CREATE TABLE IF NOT EXISTS benchmark_runs (id TEXT PRIMARY KEY, mode TEXT, status TEXT, cap_usd REAL, estimate_usd REAL,
+          spent_usd REAL DEFAULT 0, models TEXT, requests TEXT, note TEXT, created_at TEXT, updated_at TEXT)`),
+        t(`CREATE TABLE IF NOT EXISTS benchmark_items (id TEXT PRIMARY KEY, run_id TEXT, request_key TEXT, request TEXT, model_id TEXT,
+          pipeline TEXT, position INTEGER, prompt TEXT, settings TEXT, contract TEXT, validation TEXT, job_id TEXT, asset_id TEXT,
+          url TEXT, simulated INTEGER DEFAULT 1, verdict TEXT, checker TEXT, created_at TEXT, updated_at TEXT)`),
+        t('CREATE INDEX IF NOT EXISTS benchmark_items_run ON benchmark_items (run_id, position)'),
+        t('ALTER TABLE creative_specs ADD COLUMN visual TEXT'),
+      ]);
+    },
+  },
 ];
 
 let ready = null;

@@ -5,6 +5,7 @@
 import { all, first, run, parse } from '../lib/db.js';
 import { uid, now } from '../lib/ids.js';
 import { bad, str, oneOf } from '../lib/http.js';
+import { recordRuleOutcome, recordPhrase, saveRule } from './corrections.js';
 
 // Reason codes the owner can tap, each with the preference it suggests when it repeats.
 export const REASONS = {
@@ -21,7 +22,18 @@ export const REASONS = {
   flicker: { label: 'Flicker/morphing', pref: 'Shorter clips with a first frame and a simple action; add flicker and morphing to negatives where supported.', category: 'motion' },
   ignored_instructions: { label: 'Ignored my instructions', pref: 'Put the owner\'s exact requirements first in the prompt and keep them unchanged.', category: 'prompt' },
   great: { label: 'Exactly right', pref: null, category: null },
+  // Critical (Visual Director): identity-level mismatches. They count as major failures, feed the per-model
+  // phrasebook, and can become scoped correction rules.
+  wrong_origin_look: { label: 'Wrong origin look', pref: null, category: 'identity', severity: 'critical', attribute: 'origin' },
+  wrong_age: { label: 'Wrong age', pref: null, category: 'identity', severity: 'critical', attribute: 'age' },
+  wrong_body: { label: 'Wrong body type', pref: null, category: 'identity', severity: 'critical', attribute: 'body' },
+  wrong_gender: { label: 'Wrong gender', pref: null, category: 'identity', severity: 'critical', attribute: 'gender' },
+  wrong_skin: { label: 'Wrong skin tone', pref: null, category: 'identity', severity: 'critical', attribute: 'skin' },
+  wrong_hair: { label: 'Wrong hair colour', pref: null, category: 'identity', severity: 'critical', attribute: 'hair' },
+  wrong_eyes: { label: 'Wrong eye colour', pref: null, category: 'identity', severity: 'critical', attribute: 'eyes' },
+  ignored_explicit: { label: 'Ignored something I said', pref: null, category: 'identity', severity: 'critical', attribute: 'explicit' },
 };
+export const criticalAttrs = (reasons = []) => [...new Set(reasons.map((r) => REASONS[r]?.severity === 'critical' && REASONS[r].attribute).filter(Boolean))];
 
 export async function recordFeedback(db, body) {
   const decision = oneOf(body.decision, ['accepted', 'rejected', 'revised', 'final'], null);
@@ -36,9 +48,19 @@ export async function recordFeedback(db, body) {
   str(body.request, 4000) || spec?.request || null, str(body.compiled_prompt, 8000) || compiled?.prompt || null, str(body.model_id, 200) || spec?.model_id || null,
   decision, JSON.stringify(reasons), str(body.note, 1000) || null, body.critic ? JSON.stringify(body.critic).slice(0, 8000) : null,
   decision === 'final' ? str(body.asset_id, 40) || null : null, now());
+  // Visual Director: rules and phrasebook learn from this result (real results only; simulated ones never land here).
+  const visual = parse(spec?.visual, null);
+  const failedAttrs = [...new Set([...criticalAttrs(reasons), ...(Array.isArray(body.critical_attributes) ? body.critical_attributes.map((a) => str(a, 20)) : [])])];
+  const modelId = str(body.model_id, 200) || spec?.model_id || null;
+  if (visual) {
+    await recordRuleOutcome(db, { ruleIds: visual.rules || [], failedAttrs, accepted: decision === 'accepted' || decision === 'final', modelId });
+    if (decision !== 'revised') await recordPhrase(db, { modelId, items: visual.anchor_items || [], failedAttrs, simulated: false });
+  }
+  let rule = null;
+  if (body.correction && spec) rule = await saveRule(db, { ...body.correction, spec_id: spec.id, feedback_id: id });
   let preference = null;
   if (body.preference?.text) preference = await savePreference(db, { ...body.preference, source_feedback_id: id, project_id: body.preference.scope === 'project' ? (str(body.project_id, 40) || spec?.project_id) : null });
-  return { id, preference, suggestions: await suggestPreferences(db, str(body.project_id, 40) || spec?.project_id || null) };
+  return { id, preference, rule, failed_critical: failedAttrs, suggestions: await suggestPreferences(db, str(body.project_id, 40) || spec?.project_id || null) };
 }
 
 export async function listFeedback(db, { project, limit = 50 } = {}) {

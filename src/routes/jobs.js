@@ -6,7 +6,7 @@ import { getModel } from '../catalog/models.js';
 import { buildPayload, headersFor } from '../catalog/adapters.js';
 import { signInput } from '../lib/media-auth.js';
 import { estimateUSD } from '../catalog/estimate.js';
-import { attempt, saveAttempt, storeVariants, diagnoseVariants, streamToR2, StoreError, sniff, cleanSnippet } from '../lib/provider-files.js';
+import { attempt, saveAttempt, storeVariants, diagnoseVariants, streamToR2, StoreError, sniff, cleanSnippet, explainFailure } from '../lib/provider-files.js';
 
 const ACTIVE = ['submitted', 'processing'];
 export const PENDING = [...ACTIVE, 'storing'];
@@ -260,7 +260,8 @@ export async function diagnoseJob(env, db, job) {
     summary: resultError ? `Could not read the task result: ${resultError}`
       : !resources.length ? `iCreat returned status ${data?.status || 'unknown'} with no file links.`
       : ok.length ? `${ok.length} of ${report.length} requests succeeded (${[...new Set(ok.map((r) => `${r.link}/${r.variant}`))].join(', ')}). "Retry download" can store this result.`
-      : `All ${report.length} requests failed. Statuses: ${[...new Set(report.map((r) => r.status ?? 'network error'))].join(', ')}. Hosts: ${[...new Set(report.map((r) => r.final_host || r.host))].join(', ')}.`,
+      : `All ${report.length} requests failed. Statuses: ${[...new Set(report.map((r) => r.status ?? 'network error'))].join(', ')}. Hosts: ${[...new Set(report.map((r) => r.final_host || r.host))].join(', ')}.${explainFailure(report) ? ` Likely cause: ${explainFailure(report).text}` : ''}`,
+    likely_cause: explainFailure(report)?.cause || null,
   };
 }
 

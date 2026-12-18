@@ -1,4 +1,5 @@
 // Director Intelligence: what the Director knows and has learned, with sources, review states and history.
+import { visualTab } from './visual.js';
 import { h, state, api, toast, guard, field, select, sheet, ask, pageHead, chip, ago, uploadFile, filePicker } from '../core.js';
 
 const KIND = { fact: ['Fact', 'ok'], convention: ['Convention', ''], aesthetic: ['Aesthetic', 'gold'], suggestion: ['Suggestion', 'warn'], model_rule: ['Model rule', ''] };
@@ -213,7 +214,7 @@ async function sources() {
 
 const TABS = [
   ['overview', 'Overview', overview], ['knowledge', 'Knowledge', knowledge], ['references', 'Visual references', references], ['models', 'Model knowledge', models],
-  ['preferences', 'Preferences', preferences], ['feedback', 'Feedback', feedbackView], ['sources', 'Sources & research', sources],
+  ['visual', 'Visual Director', visualTab], ['preferences', 'Preferences', preferences], ['feedback', 'Feedback', feedbackView], ['sources', 'Sources & research', sources],
 ];
 
 export async function intelligenceView(ctx) {

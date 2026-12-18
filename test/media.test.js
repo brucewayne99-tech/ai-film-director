@@ -187,3 +187,29 @@ test('Link expiry is read from signed URLs without keeping the signature', () =>
   assert.equal(linkExpiry('https://x.example.com/a.mp4'), null);
   assert.equal(cleanSnippet('a\r\nb sk-1', { ICREAT_API_KEY: 'sk-1' }), 'a b [redacted]');
 });
+
+test('Diagnose explains the likely 403 cause in plain words (no download, no generation)', async () => {
+  const { explainFailure } = await import('../src/lib/provider-files.js');
+  const r = (o) => ({ variant: 'plain', status: 403, host: 'files.example.com', ...o });
+  assert.equal(explainFailure([r({ body_snippet: '<Error><Code>SignatureDoesNotMatch</Code></Error>' })]).cause, 'signature');
+  assert.equal(explainFailure([r({ body_snippet: '<Error><Code>AccessDenied</Code><Message>Request has expired</Message></Error>' })]).cause, 'expired');
+  assert.equal(explainFailure([r({ body_snippet: '[server=cloudflare cf-ray=yes] error code: 1010' }), r({ variant: 'browser', body_snippet: '[server=cloudflare cf-ray=yes] error code: 1010' })]).cause, 'worker_blocked');
+  assert.equal(explainFailure([r({ body_snippet: '[server=cloudflare cf-ray=yes cf-mitigated=challenge] <html>Just a moment...</html>' })]).cause, 'worker_blocked');
+  assert.equal(explainFailure([r({ status: 401, body_snippet: '{"error":"Unauthorized"}' })]).cause, 'needs_key');
+  assert.equal(explainFailure([r({ body_snippet: '<Error><Code>AccessDenied</Code></Error>' })]).cause, 'storage_denied');
+  assert.equal(explainFailure([r({ body_snippet: 'nothing useful' })]), null, 'no guess without evidence');
+  assert.equal(explainFailure([r({ body_snippet: 'error code: 1010' }), { variant: 'browser', status: 200 }]), null, 'not explained as a failure when one variant worked');
+});
+
+test('Diagnose names a Cloudflare block on Worker requests as the likely cause', async (t) => {
+  const blocked = () => new Response('error code: 1010', { status: 403, headers: { server: 'cloudflare', 'cf-ray': '8f00-FRA' } });
+  const { api, pid, calls } = await setup(t, { 'https://dl.example.com/': blocked, 'https://cdn.example.com/': blocked });
+  const r = await api('POST', '/api/jobs', { project_id: pid, model_id: VIDEO_MODEL, input: videoInput });
+  await api('POST', `/api/jobs/${r.data.job.id}/refresh`, {});
+  const before = submits(calls);
+  const d = await api('POST', `/api/jobs/${r.data.job.id}/diagnose`, {});
+  assert.equal(d.data.report.likely_cause, 'worker_blocked');
+  assert.match(d.data.report.summary, /refuses requests that come from a Cloudflare Worker/);
+  assert.match(d.data.report.attempts[0].body_snippet, /server=cloudflare/);
+  assert.equal(submits(calls), before, 'no generation submitted');
+});

@@ -1,6 +1,7 @@
 import { briefPanel } from './brief.js';
 import { h, state, api, toast, guard, modelPicker, isVideoModel, verifyChip, priceShort, ApiError, field, select, selectCustom, loadProject, loadCatalog, loadDirectors, loadOverrides, estimate, dl, setBundle, chip, uid, watchJob, uploadFile, filePicker, mediaEl, sheet, fmtCost, ago, PENDING, confirmBox, openViewer, mediaCard, pageHead } from '../core.js';
 import { header, diagnoseButton } from './common.js';
+import { visualPanel, visualFeedback } from './visual.js';
 
 // Preset chips add visible words to the prompt. Nothing is added behind the user's back.
 const PRESETS = {
@@ -206,12 +207,18 @@ export async function genPanel({ compact = false, kind, shot = null, prompt = ''
         if (s2.duration && ctl.duration) ctl.duration.value = s2.duration;
         updateEstimate();
       };
+      // Visual Director: must-haves and the pre-generation check. Generate stays blocked while a must-have problem is
+      // left, unless the owner overrides it.
+      const vp = r.visual ? visualPanel(r, { request: () => request.value, spec: () => lastSpec?.spec || r.spec, getModel: () => modelSel.value, promptBox: promptOut, pid,
+        onCompiled: (x) => { lastSpec = { ...lastSpec, spec: x.spec, compiled: x.compiled }; },
+        onAllowTerms: (allow) => { if (lastSpec?.visual) lastSpec = { ...lastSpec, visual: { ...lastSpec.visual, allow_terms: allow } }; } }) : null;
+      const blocked = () => { if (vp?.isBlocked()) { toast('A must-have problem is left. Fix it, or tick "Generate anyway".'); return true; } return false; };
       const approve = h('button', { class: 'btn sm primary' }, 'Approve and use prompt');
-      approve.onclick = () => { use(); toast('Prompt and settings filled in. Edit freely before generating.', 'ok'); };
+      approve.onclick = () => { if (blocked()) return; use(); toast('Prompt and settings filled in. Edit freely before generating.', 'ok'); };
       const genNow = h('button', { class: 'btn sm' }, 'Generate now');
-      genNow.onclick = () => { use(); go.click(); };
+      genNow.onclick = () => { if (blocked()) return; use(); go.click(); };
       const recompile = h('button', { class: 'btn sm' }, 'Recompile edited choices');
-      recompile.onclick = () => guard(recompile, async () => { const x = await api('POST', '/api/intelligence/compile', { spec: JSON.parse(specBox.value), model_id: modelSel.value }); promptOut.value = x.compiled.prompt; lastSpec = { ...lastSpec, spec: x.spec, compiled: x.compiled }; });
+      recompile.onclick = () => guard(recompile, async () => { const x = await api('POST', '/api/intelligence/compile', { spec: JSON.parse(specBox.value), model_id: modelSel.value, request: kind === 'image' ? request.value : '', project_id: pid }); promptOut.value = x.compiled.prompt; lastSpec = { ...lastSpec, spec: x.spec, compiled: x.compiled, visual: x.visual || lastSpec?.visual }; if (x.visual) toast(`Recompiled · check: ${x.visual.validation.status}`, x.visual.validation.status === 'blocked' ? '' : 'ok'); });
       const change = h('input', { placeholder: 'e.g. make it evening lamp light, keep everything else' });
       const changeBtn = h('button', { class: 'btn sm' }, 'Request change');
       changeBtn.onclick = () => guard(changeBtn, async () => { if (!change.value.trim()) throw new Error('Say what to change'); await refine(r, { instruction: change.value }); });
@@ -225,6 +232,7 @@ export async function genPanel({ compact = false, kind, shot = null, prompt = ''
           h('div', { class: 'tiny muted' }, r.retrieval.entries.map((e) => h('div', {}, `${e.title} (${e.kind}${e.source_title ? `, ${e.source_title}` : ''})`)))) : null,
         r.lint?.length ? h('div', { class: 'tiny', style: { color: 'var(--warn)' } }, r.lint.map((l) => h('div', {}, `${l.expert}: ${l.message}`))) : null,
         r.compiled.warnings.length ? h('div', { class: 'tiny muted' }, r.compiled.warnings.map((w) => h('div', {}, `Model: ${w}`))) : null,
+        vp ? vp.el : null,
         field(`Prompt compiled for ${r.compiled.model_name}`, promptOut), r.compiled.negative ? h('div', { class: 'tiny muted' }, `Negative: ${r.compiled.negative}`) : null,
         h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } }, approve, genNow, improve),
         h('div', { class: 'row', style: { gap: '6px' } }, change, changeBtn),
@@ -234,7 +242,7 @@ export async function genPanel({ compact = false, kind, shot = null, prompt = ''
       pid, kind, request, getDirector: () => dirSel.value, getModel: () => modelSel.value,
       getRefs: () => refs.map((x) => ({ url: x.url, role: x.role === 'face' ? 'identity' : x.role })),
       getSeconds: () => (ctl.duration ? Number(ctl.duration.value) : undefined), getAspect: () => ctl.aspect?.value,
-      onResult: (r) => { lastSpec = r; }, renderResult,
+      onResult: (r) => { lastSpec = { ...r, request: request.value }; }, renderResult,
     });
     const compose = bp.start, composed = bp.out;
     directorBox.replaceChildren(h('div', { class: 'card', style: { background: 'var(--bg2)', marginBottom: '10px' } }, field(`AI Director for ${kind === 'video' ? 'Video' : 'Image'} Studio`, dirSel), field('Ask the Director', request), bp.el,
@@ -259,7 +267,7 @@ export async function genPanel({ compact = false, kind, shot = null, prompt = ''
         const urls = JSON.parse(done.result || '{}').urls || [];
         tile.replaceChildren(...urls.map((url) => resultTile({ url, kind, model_id: done.model_id })));
       } else tile.replaceChildren(...assets.map((a) => resultTile(a, { bundle: nb, shot, aspect: nb.project.aspect, onChange })));
-      if (specForJob && assets[0]) tile.append(feedbackRow(specForJob, done, assets[0], pid));
+      if (specForJob && assets[0]) tile.append(specForJob.visual ? visualFeedback(specForJob, done, assets[0], pid) : feedbackRow(specForJob, done, assets[0], pid));
       onChange?.(nb);
     });
     if (job.status === 'failed' || job.status === 'unknown') tile.replaceChildren(h('div', { class: 'tiny', style: { color: job.status === 'failed' ? 'var(--err)' : 'var(--warn)' } },
@@ -277,6 +285,15 @@ export async function genPanel({ compact = false, kind, shot = null, prompt = ''
     const est = estimate(m, input, n);
     go.dataset.busy = '1';
     setTimeout(() => { delete go.dataset.busy; }, 4000);
+    // Manual Mode: the prompt is sent exactly as typed. No Director, no must-have check, no rewriting.
+    // AI Director mode: a prompt that came from the Director (and may have been edited since) is checked against the
+    // must-haves of that request before the paid confirmation. The check never changes the prompt; the owner can
+    // still generate anyway.
+    if (modes[kind] === 'director' && kind === 'image' && lastSpec?.visual && lastSpec.request && input.prompt?.trim()) {
+      const v = await api('POST', '/api/intelligence/validate', { request: lastSpec.request, spec: lastSpec.spec, model_id: m.id, prompt: input.prompt, negative: input.negative || '', contract: lastSpec.visual.contract, project_id: pid, allow_terms: lastSpec.visual.allow_terms || lastSpec.visual.validation?.allow_terms || [] });
+      const crit = v.validation.checks.filter((c) => c.severity === 'critical');
+      if (v.validation.status === 'blocked' && !(await confirmBox(`The must-have check found ${crit.length} problem${crit.length === 1 ? '' : 's'} in this prompt (checked against your last request to the Director):\n${crit.slice(0, 5).map((c) => `• ${c.message}`).join('\n')}\n\nYour prompt was not changed. Generate anyway?`, { title: 'Must-have check', ok: 'Generate anyway' }))) return;
+    }
     if (!(await confirmBox(`Send ${n > 1 ? `${n} paid requests` : 'a paid request'} to ${m.name}?\n${est.text}`, { title: 'Paid generation', ok: 'Generate' }))) return;
     status.textContent = '';
     let allowOverLimit = false;

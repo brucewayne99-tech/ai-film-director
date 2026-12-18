@@ -163,7 +163,7 @@ test('"بنت سعودية حلوة" is understood: Gulf-aesthetic look, beauty 
   assert.match(JSON.stringify(rev2.data.refs.find((x) => x.id === room.id).spec), /girly room/);
 });
 
-test('Picture maker: "a beautiful Saudi girl" gets a Gulf look and flattering, polished skin (not raw texture)', async () => {
+test('Picture maker: "a beautiful Saudi girl" gets a varied, fully described look and flattering, polished skin (not raw texture)', async () => {
   const { draftSpec } = await import('../src/knowledge/spec.js');
   const { applyAnswers } = await import('../src/knowledge/questions.js');
   const { impliedLook } = await import('../src/knowledge/looks.js');
@@ -172,7 +172,7 @@ test('Picture maker: "a beautiful Saudi girl" gets a Gulf look and flattering, p
   const base = applyAnswers(draftSpec(req, { direct: false }), {}, { request: req }).spec;
   base.subjects[0].identity.face = impliedLook(req, req).text;
   const s = directPhotography(base, analyzeScene(req, base), { seed: req }).spec;
-  assert.match(s.subjects[0].identity.face, /kohl|glow|lashes/);
+  assert.match(s.subjects[0].identity.face, /Saudi Arabian woman with Khaleeji Arab features, .*skin with an? \w+ undertone, .*eyes/, 'the Director describes her visibly (no fixed default look)');
   assert.doesNotMatch(s.subjects[0].skin_detail, /redness|capillaries|unevenness/);
   assert.match(s.subjects[0].skin_detail, /retouch|glow|luminous|dewy|radiant|complexion|flush/);
   assert.ok(impliedLook('a man in Riyadh') === null, 'men are not given these looks');
@@ -189,7 +189,8 @@ test('Saudi girl in Arabic: age kept (Arabic digits), origin named, young, under
   const req = 'بنت سعودية جميلة بعمر ال ٢٣ سيلفي في غرفتها';
   const il = impliedLook(req, 'x');
   assert.equal(il.age, '23-year-old');
-  assert.match(il.text, /beautiful 23-year-old Saudi Arabian woman with Khaleeji Arab features, youthful/);
+  assert.match(il.text, /beautiful 23-year-old Saudi Arabian woman with Khaleeji Arab features, /);
+  assert.doesNotMatch(il.text, /hazel-green eyes with sharp black winged eyeliner/, 'Gulf signature glam is not an automatic default');
   const s = draftSpec(req, { kind: 'image' });
   assert.equal(s.subjects.length, 1, 'Arabic "بنت" is a person');
   assert.equal(s.photography.category, 'front_selfie');

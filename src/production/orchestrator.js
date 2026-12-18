@@ -186,13 +186,13 @@ export async function planProduction(env, db, id, opts = {}) {
   }
   if (!raw || !Array.isArray(raw.shots) || !raw.shots.length) throw bad('The Director did not return a shot list', 502);
   // The owner's look is applied to the main character exactly, whatever the Director wrote. Without one, a request
-  // for a (beautiful) Saudi/Gulf woman gets one of the Gulf-aesthetic looks (the owner's standing direction).
+  // for a (beautiful) Saudi/Gulf woman gets a varied look from the diversity library (no fixed default face).
   const cast = prod.policy.cast;
   let lookNote = '';
   if (!cast?.look && Array.isArray(raw.characters) && raw.characters[0]) {
     const il = impliedLook(prod.story, prod.id);
     if (il?.age) raw.characters[0].age = il.age;
-    if (il?.look) { raw.characters[0].identity = il.text; lookNote = il.why; }
+    if (il?.text) { raw.characters[0].identity = il.text; lookNote = il.why; }
     else if (il?.prefix && !/beautiful/i.test(raw.characters[0].identity || '')) { raw.characters[0].identity = `${il.prefix}${raw.characters[0].identity || ''}`; lookNote = il.why; }
   }
   if (cast && Array.isArray(raw.characters) && raw.characters[0]) {

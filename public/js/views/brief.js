@@ -21,7 +21,10 @@ export function briefPanel({ pid, kind, request, getDirector, getModel, getRefs,
   let answers = {};
   let remember = {};
 
-  const payload = () => ({ project_id: pid, kind, request: request.value, mode });
+  // Owner override for the no-repeat rule: keep the same natural features as the last person (styling may change).
+  const similarBox = h('input', { type: 'checkbox' });
+  const similar = kind === 'image' ? h('label', { class: 'tiny', style: { display: 'flex', gap: '8px', alignItems: 'center', marginTop: '6px' } }, similarBox, 'Keep the same face as the last person (similar-looking people)') : null;
+  const payload = () => ({ project_id: pid, kind, request: request.value, mode, allow_similar: similarBox.checked });
   const compose = async () => {
     const r = await api('POST', '/api/intelligence/compose', {
       ...payload(), director_model: getDirector(), model_id: getModel(), answers: withRemember(),
@@ -34,8 +37,8 @@ export function briefPanel({ pid, kind, request, getDirector, getModel, getRefs,
 
   // Targeted change or wording improvement through the Director; owner choices stay locked.
   const refine = async (r, { instruction, improve }) => {
-    const x = await api('POST', '/api/intelligence/revise', { project_id: pid, kind, director_model: getDirector(), model_id: getModel(), spec: r.spec, instruction, improve });
-    const next = { ...r, spec: x.spec, compiled: x.compiled || r.compiled, explanation: x.explanation || r.explanation, summary: x.summary || r.summary };
+    const x = await api('POST', '/api/intelligence/revise', { project_id: pid, kind, director_model: getDirector(), model_id: getModel(), spec: r.spec, instruction, improve, request: request.value });
+    const next = { ...r, spec: x.spec, compiled: x.compiled || r.compiled, explanation: x.explanation || r.explanation, summary: x.summary || r.summary, visual: x.visual || r.visual };
     if (x.changed?.length) toast(`Changed: ${x.changed.slice(0, 4).join(', ')}${x.kept?.length ? ` · kept your choices: ${x.kept.length}` : ''}`, 'ok');
     else toast('Nothing needed to change', 'ok');
     onResult(next);
@@ -85,7 +88,7 @@ export function briefPanel({ pid, kind, request, getDirector, getModel, getRefs,
     answers = {}; remember = {};
     if (mode === 'guided') await ask(); else await compose();
   });
-  return { el: h('div', {}, h('div', { class: 'tiny faint', style: { marginTop: '6px' } }, 'How should the Director work?'), modeSeg, help), start, out };
+  return { el: h('div', {}, h('div', { class: 'tiny faint', style: { marginTop: '6px' } }, 'How should the Director work?'), modeSeg, help, similar), start, out };
 }
 
 // Creative summary: what will be made, and who decided each part, so a wrong assumption is easy to spot.
