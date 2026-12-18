@@ -337,3 +337,53 @@ test('Regional profiles are listed for review and the review is remembered', asy
   const p2 = await api('GET', '/api/visual/profiles');
   assert.ok(p2.data.profiles.find((x) => x.key === 'gulf').reviewed);
 });
+
+test('A regional profile shapes nothing until the owner approves it', async () => {
+  const drift = spec({ subjects: [{ age: '23', identity: { face: 'porcelain skin, ice-blue eyes' } }] });
+  const req = 'Saudi woman, 23, rooftop at night';
+  const off = directVisual(req, drift, getModel(QWEN), { approvedProfiles: [] });
+  assert.equal(off.contract.profile_on, false);
+  assert.ok(off.contract.items.some((i) => i.attribute === 'origin'), 'the origin the owner named is still required');
+  assert.ok(!off.contract.items.some((i) => i.source === 'profile'), 'no traits filled from an unapproved profile');
+  assert.ok(!off.validation.checks.some((c) => c.code === 'range_drift'), 'no range checks from an unapproved profile');
+  assert.match(off.compiled.prompt, /Saudi Arabian woman/);
+  const on = directVisual(req, drift, getModel(QWEN), { approvedProfiles: ['gulf'] });
+  assert.equal(on.contract.profile_on, true);
+  assert.ok(on.contract.items.some((i) => i.source === 'profile'));
+  assert.doesNotMatch(on.compiled.prompt, /ice-blue/);
+  // Approving Levant does not switch Gulf on.
+  assert.equal(directVisual(req, drift, getModel(QWEN), { approvedProfiles: ['levant'] }).contract.profile_on, false);
+  // Through the API: the approval stored in the Visual Director tab is what turns it on.
+  const env = makeEnv();
+  const api = client(env, await signIn(env));
+  const ed = (await api('POST', '/api/intelligence/validate', { request: req, spec: drift, model_id: QWEN, prompt: 'A 23-year-old Saudi Arabian woman with Khaleeji Arab features, ice-blue eyes, black hair, olive skin.' })).data;
+  assert.equal(ed.contract.profile_on, false);
+  assert.ok(!ed.validation.checks.some((c) => c.code === 'range_drift'));
+  await api('POST', '/api/visual/profiles/gulf/review', { reviewed: true });
+  const ed2 = (await api('POST', '/api/intelligence/validate', { request: req, spec: drift, model_id: QWEN, prompt: 'A 23-year-old Saudi Arabian woman with Khaleeji Arab features, ice-blue eyes, black hair, olive skin.' })).data;
+  assert.equal(ed2.contract.profile_on, true);
+  assert.ok(ed2.validation.checks.some((c) => c.severity === 'critical' && c.attribute === 'eyes'), JSON.stringify(ed2.validation.checks));
+  assert.ok(!ed.validation.checks.some((c) => c.severity === 'critical' && c.attribute === 'eyes'), 'unapproved: blue eyes are not judged against the range');
+});
+
+test('Manual Mode: Generate sends the owner\'s prompt exactly as typed on every model, with no Director call, even with profiles approved and corrections saved', async (t) => {
+  const env = makeEnv();
+  const api = client(env, await signIn(env));
+  const calls = mockICreat(t, { [`${API}task/submit/`]: () => ({ task_id: 'tk' }) });
+  await api('POST', '/api/visual/profiles/gulf/review', { reviewed: true });
+  await api('POST', '/api/corrections', { attribute: 'eyes', value: 'dark brown eyes', avoid: 'blue eyes', gender: 'woman', region: 'gulf', model_id: '*' }).catch(() => {});
+  // Deliberately "wrong" for the Gulf range, with odd spacing: Manual Mode must not touch it.
+  const typed = 'Saudi woman, 23, ICE-BLUE eyes, platinum blonde hair,  porcelain skin.\nNordic beauty, rooftop at night';
+  for (const [i, id] of FOUR.entries()) {
+    const m = getModel(id);
+    const input = { prompt: typed, aspect: m.cfg?.aspects?.[0], size: m.cfg?.sizes?.[0], resolution: m.cfg?.resolutions?.[0] };
+    const r = await api('POST', '/api/jobs', { idemKey: `manual-${i}`, model_id: id, input, mode: 'manual', purpose: 'image' });
+    assert.equal(r.status, 200, `${id}: ${JSON.stringify(r.data)}`);
+    const sent = calls.filter((c) => c.url.includes('task/submit')).at(-1).body;
+    const text = JSON.stringify(sent);
+    assert.ok(text.includes(JSON.stringify(typed.trim()).slice(1, -1)), `${id}: prompt sent verbatim`);
+    assert.doesNotMatch(text, /Main subject|Khaleeji|All people shown|dark brown eyes|prompt_extend/, `${id}: nothing added`);
+  }
+  assert.equal(calls.filter((c) => c.url.includes('chat/completions')).length, 0, 'no Director call');
+  assert.equal(calls.filter((c) => !c.url.includes('task/submit')).length, 0, 'only the generation calls');
+});

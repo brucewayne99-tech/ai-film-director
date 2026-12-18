@@ -119,14 +119,15 @@ export function validate({ contract, compiled, spec = {}, rules = [], request = 
     for (const m of new Set((prompt.match(ORIGIN_DRIFT) || []).map((x) => x.toLowerCase()))) {
       if (!reqLow.includes(m)) add('critical', 'origin_drift', 'origin', `The prompt names another origin ("${m}") for a ${p.label} request: models will mix in that default face.`, { fixable: true, term: m });
     }
-    for (const attr of ['hair', 'eyes']) {
+    // Range checks use the profile's lists, so they only run once the owner approved that profile.
+    for (const attr of (contract.profile_on === false ? [] : ['hair', 'eyes'])) {
       for (const f of traitsIn(scope, attr)) {
         if (p.uncommon[attr].includes(f.cls) && !ownerSaid(attr, f.cls) && !crit.some((i) => i.attribute === attr && i.source === 'owner' && i.expected.classes.includes(f.cls))) {
           if (!checks.some((c) => c.attribute === attr && c.term === f.word)) add('critical', 'range_drift', attr, `"${f.word}" ${attr} is outside the usual range for a ${p.label} look and you did not ask for it. Typical: ${p.range[attr]}.`, { fixable: true, term: f.word });
         }
       }
     }
-    for (const w of p.uncommon.words) if (new RegExp(`\\b${esc(w)}\\b`, 'i').test(prompt) && !reqLow.includes(w)) add('critical', 'range_drift', 'skin', `"${w}" skin wording is outside the requested look (typical: ${p.range.skin}).`, { fixable: true, term: w });
+    for (const w of (contract.profile_on === false ? [] : p.uncommon.words)) if (new RegExp(`\\b${esc(w)}\\b`, 'i').test(prompt) && !reqLow.includes(w)) add('critical', 'range_drift', 'skin', `"${w}" skin wording is outside the requested look (typical: ${p.range.skin}).`, { fixable: true, term: w });
   }
   for (const m of new Set((prompt.match(STYLE_DRIFT) || []).map((x) => x.toLowerCase()))) if (!String(request).toLowerCase().includes(m) && !checks.some((c) => c.term === m)) add('warning', 'style_drift', 'origin', `"${m}" tends to pull image models toward one pale default face.`, { fixable: true, term: m });
   for (const r of rules) for (const t of r.avoid || []) if (t && new RegExp(`\\b${esc(t)}\\b`, 'i').test(prompt)) add('critical', 'corrected_before', r.attribute, `"${t}" is in the prompt, but you corrected this before for ${r.category_label || 'this kind of subject'} on this model.`, { fixable: true, term: t, rule_id: r.id });

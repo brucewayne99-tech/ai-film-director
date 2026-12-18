@@ -6,8 +6,8 @@ import { buildContract } from './contract.js';
 import { compileSpec } from './compiler.js';
 import { validate, autofix } from './validator.js';
 
-export function directVisual(request, spec, model, { rules = [], variants = {}, qwenOptions = null, seed = '', compileOpts = {} } = {}) {
-  const contract = buildContract(request, spec, { rules, seed });
+export function directVisual(request, spec, model, { rules = [], variants = {}, qwenOptions = null, seed = '', compileOpts = {}, approvedProfiles } = {}) {
+  const contract = buildContract(request, spec, { rules, seed, approvedProfiles });
   const opts = { ...compileOpts, contract, variants, qwenOptions };
   let compiled = compileSpec(spec, model, opts);
   const first = validate({ contract, compiled, spec, rules, request });
@@ -46,9 +46,9 @@ export function diffPrompts(before, after) {
   return { removed: a.filter((x) => !b.includes(x)), added: b.filter((x) => !a.includes(x)), unchanged: b.filter((x) => a.includes(x)).length };
 }
 
-export function repair(request, spec, model, { failed = [], variants = {}, rules = [], qwenOptions = null } = {}) {
-  const before = directVisual(request, spec, model, { rules, variants, qwenOptions, seed: request });
+export function repair(request, spec, model, { failed = [], variants = {}, rules = [], qwenOptions = null, approvedProfiles } = {}) {
+  const before = directVisual(request, spec, model, { rules, variants, qwenOptions, seed: request, approvedProfiles });
   const plan = repairVariants(variants, failed);
-  const after = directVisual(request, spec, model, { rules, variants: plan.variants, qwenOptions, seed: request });
+  const after = directVisual(request, spec, model, { rules, variants: plan.variants, qwenOptions, seed: request, approvedProfiles });
   return { ...after, variants: plan.variants, exhausted: plan.exhausted, diff: diffPrompts(before.compiled.prompt, after.compiled.prompt) };
 }

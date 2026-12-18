@@ -72,10 +72,13 @@ export async function attempt(env, url, variant, { timeoutMs = 60_000 } = {}) {
     record.final_host = safeUrl(res.url || url)?.host || record.host;
     record.location = res.headers.get('location') ? (safeUrl(new URL(res.headers.get('location'), url).toString())?.host || 'unparsable') : null;
     record.content_type = res.headers.get('content-type');
+    // Who answered: a Cloudflare-fronted host that blocks requests coming from Workers answers with its own markers.
+    const marks = [['server', res.headers.get('server')], ['cf-ray', res.headers.get('cf-ray') ? 'yes' : null], ['cf-mitigated', res.headers.get('cf-mitigated')]]
+      .filter(([, v]) => v).map(([k, v]) => `${k}=${String(v).slice(0, 40)}`).join(' ');
     const len = Number(res.headers.get('content-length'));
     record.content_length = Number.isFinite(len) && res.headers.has('content-length') ? len : null;
     if (!res.ok) {
-      record.body_snippet = cleanSnippet(await res.text().catch(() => ''), env);
+      record.body_snippet = cleanSnippet(`${marks ? `[${marks}] ` : ''}${await res.text().catch(() => '')}`, env);
       res = null;
     }
   } catch (e) {
@@ -164,4 +167,22 @@ function concat(chunks, len) {
   let o = 0;
   for (const c of chunks) { out.set(c, o); o += c.byteLength; }
   return out;
+}
+
+// Plain-language reading of failed download attempts (free; nothing is fetched). Matches the causes listed in the
+// audit: the file host blocks Cloudflare Workers, the link needs the API key, the signed link was altered, or it
+// really expired. Returns { cause, text } or null when the attempts do not point to one cause.
+export function explainFailure(records = []) {
+  const failed = records.filter((r) => !(r.status >= 200 && r.status < 300));
+  if (!failed.length || failed.length < records.length) return null;
+  const body = failed.map((r) => `${r.body_snippet || ''} ${r.error || ''}`).join(' ');
+  const statuses = new Set(failed.map((r) => r.status));
+  const expiredByTime = failed.some((r) => r.link_expires_at && new Date(r.link_expires_at) < new Date(r.created_at || Date.now()));
+  if (/SignatureDoesNotMatch|signature (?:does not|doesn't) match|InvalidSignature/i.test(body)) return { cause: 'signature', text: 'The file host says the link signature does not match: the link was changed on the way (often an encoding difference). Fix in the Studio: send the link byte-for-byte as iCreat gave it.' };
+  if (/expired|Request has expired|AccessDenied.*Expire/i.test(body) || expiredByTime) return { cause: 'expired', text: 'The file host says the link has expired. Fix: download sooner after the result is ready, or ask iCreat how long links stay valid.' };
+  if (/error code: 10(?:10|20|12|06|07|08)|cf-mitigated|Attention Required|Just a moment|Access denied \| .* used Cloudflare/i.test(body) || (statuses.size === 1 && statuses.has(403) && failed.every((r) => /server=cloudflare/i.test(r.body_snippet || '')) && !/AccessDenied|<Error>/i.test(body)))
+    return { cause: 'worker_blocked', text: 'The file host is behind Cloudflare and refuses requests that come from a Cloudflare Worker, whatever headers are sent. Fix: ask iCreat to allow it, or download the file another way (for example through your phone).' };
+  if (/unauthori[sz]ed|invalid api key|missing api key|authentication/i.test(body) && failed.some((r) => r.variant !== 'apikey')) return { cause: 'needs_key', text: 'The link asks for the iCreat API key. The Studio already sends it to iCreat hosts only; if this host is not an iCreat host, ask iCreat which header it needs.' };
+  if (/AccessDenied|<Error>/i.test(body)) return { cause: 'storage_denied', text: 'The storage service behind the link refused access without saying why (private file, IP or referrer rule). iCreat support would need to check this task.' };
+  return null;
 }

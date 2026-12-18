@@ -80,5 +80,8 @@ Goal: stop identity-level mistakes (wrong origin look, age, body type, gender, a
 - ✅ Scoped corrections (`src/knowledge/corrections.js`): subject category + attribute + model (+ context, project); owner words win; flagged after 2 failures; widened to all models only after working on 2.
 - 🧪 Image Studio: must-haves panel, "Check my edits", "Fix a must-have", Generate blocked until passed or overridden; critical feedback with corrections; Director Intelligence → Visual Director tab (headless Chrome at 412 px, local simulator).
 - 🧪 Identity benchmark (`src/knowledge/benchmark.js`): 4 requests × 4 models × 2 pipelines = 32, blind rating, pass rule, estimate ~$3.16, cap $5. Simulated mode only so far, labelled everywhere.
+- ✅ Regional profiles are off until the owner approves each one (Visual Director tab); unapproved = origin still required, no traits filled, no range checks.
+- ✅ Manual Mode: prompt sent exactly as typed, no Director and no check (tested on Hy, Qwen, Seedream 5.5 and 5.0). AI Director mode: the plain Generate button checks a Director prompt (edited or not) before the paid confirmation; never changes it; "Generate anyway" stays possible.
+- ✅ Diagnose names the likely 403 cause (Cloudflare blocking Worker requests, signature changed, expired, needs key, storage denied) and records server/cf-ray markers. Director 502s are logged with time-to-failure.
 - ⏳ Real benchmark run: needs the owner's approval, then the Worker variable `BENCHMARK_REAL=on` and the typed confirmation.
-- Tests: `test/visual-director.test.js` (19), 131 total; Wrangler local smoke 37/37. Nothing here proves real image accuracy.
+- Tests: `test/visual-director.test.js` (21), 135 total; Wrangler local smoke 38/38. Nothing here proves real image accuracy.

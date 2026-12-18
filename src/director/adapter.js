@@ -58,13 +58,19 @@ export async function directorCall(client, director, system, messages, { strateg
   // Stream when the model's page says it can (keeps long replies alive through iCreat's gateway).
   const stream = director.caps?.streaming === true && typeof client.chatStream === 'function';
   let data;
+  const started = Date.now();
   try {
     data = stream ? await client.chatStream(body) : await client.chat(body);
   } catch (e) {
+    // How long the gateway took to fail tells the causes apart in the Cloudflare logs: a few seconds = iCreat refused
+    // or crashed at once; about 60 or 100 seconds = a timeout on their side (streaming should prevent that).
+    console.warn('Director call failed', { model: director.model_id, status: e.status, ms: Date.now() - started, stream, retry: [502, 503, 504].includes(e.status) });
     // One more try on a gateway error (502/503/504): these come from iCreat's front door, not from a reply.
     // Director calls are short text calls, never generations, so a single retry cannot buy images or video.
     if (![502, 503, 504].includes(e.status)) throw e;
-    data = stream ? await client.chatStream(body) : await client.chat(body);
+    const again = Date.now();
+    try { data = stream ? await client.chatStream(body) : await client.chat(body); }
+    catch (e2) { console.warn('Director retry failed', { model: director.model_id, status: e2.status, ms: Date.now() - again, stream }); throw e2; }
   }
   return { read: () => readReply(data, strategy), text: data?.choices?.[0]?.message?.content || '', usage: data.usage || null };
 }

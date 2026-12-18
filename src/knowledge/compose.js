@@ -3,7 +3,7 @@
 // writes a structured spec → expert lint → compile for the chosen model → explain. Nothing is generated here.
 // Manual Mode refuses this call, so a Manual prompt always goes to the model unchanged.
 import { bad, oneOf, str } from '../lib/http.js';
-import { run } from '../lib/db.js';
+import { run, all } from '../lib/db.js';
 import { uid, now } from '../lib/ids.js';
 import { icreat } from '../lib/icreat.js';
 import { loadProject } from '../lib/store.js';
@@ -183,12 +183,19 @@ export async function compose(env, db, body, opts = {}) {
   };
 }
 
+// Regional profiles the owner approved (Visual Director tab). Without a database nothing is approved.
+export async function approvedProfiles(db) {
+  if (!db) return [];
+  const rows = await all(db, "SELECT key FROM prefs WHERE scope = 'profiles'").catch(() => []);
+  return (rows || []).map((r) => r.key);
+}
+
 // Visual Director step shared by compose, recompile, revise and the benchmark.
 export async function visualFor(db, { request, spec, model, projectId = null, compileOpts = {}, variants = {}, qwenOptions = null }) {
   const pre = buildContract(request, spec, { noProfileFill: true });
   const ownerAttrs = pre.items.filter((i) => i.source === 'owner').map((i) => i.attribute);
   const { rules, skipped } = db ? await matchRules(db, { gender: pre.gender, region: pre.region, age_band: pre.age ? (pre.age < 30 ? 'young' : pre.age < 45 ? 'adult' : 'mature') : '', model_id: model.id, context: contextTags(spec), project_id: projectId, ownerAttrs }) : { rules: [], skipped: [] };
-  const v = directVisual(request, spec, model, { rules, variants, qwenOptions, seed: request, compileOpts });
+  const v = directVisual(request, spec, model, { rules, variants, qwenOptions, seed: request, compileOpts, approvedProfiles: await approvedProfiles(db) });
   if (db && rules.length) await markApplied(db, rules.map((r) => r.id)).catch(() => {});
   return {
     spec: v.spec, compiled: v.compiled,
@@ -225,7 +232,7 @@ export async function validateEdited(db, body) {
   const pre = buildContract(request, spec, { noProfileFill: true });
   const ownerAttrs = pre.items.filter((i) => i.source === 'owner').map((i) => i.attribute);
   const { rules } = await matchRules(db, { gender: pre.gender, region: pre.region, age_band: pre.age ? (pre.age < 30 ? 'young' : pre.age < 45 ? 'adult' : 'mature') : '', model_id: model.id, context: contextTags(spec), project_id: str(body.project_id, 40) || null, ownerAttrs });
-  const contract = body.contract && typeof body.contract === 'object' ? body.contract : buildContract(request, spec, { rules, seed: request });
+  const contract = body.contract && typeof body.contract === 'object' ? body.contract : buildContract(request, spec, { rules, seed: request, approvedProfiles: await approvedProfiles(db) });
   const compiled = { prompt: str(body.prompt, 12000), negative: str(body.negative, 2000), model_id: model.id, playbook: model.playbookKey, subject_texts: [] };
   return { validation: validate({ contract, compiled, spec, rules, request }), contract, model_style: styleKey(model) };
 }
@@ -241,7 +248,7 @@ export async function repairRoute(db, body) {
   const request = str(body.request, 8000);
   const pre = buildContract(request, spec, { noProfileFill: true });
   const { rules } = await matchRules(db, { gender: pre.gender, region: pre.region, age_band: pre.age ? (pre.age < 30 ? 'young' : pre.age < 45 ? 'adult' : 'mature') : '', model_id: model.id, context: contextTags(spec), project_id: str(body.project_id, 40) || null, ownerAttrs: pre.items.filter((i) => i.source === 'owner').map((i) => i.attribute) });
-  const r = repairVisual(request, spec, model, { failed, variants: body.variants || {}, rules });
+  const r = repairVisual(request, spec, model, { failed, variants: body.variants || {}, rules, approvedProfiles: await approvedProfiles(db) });
   return { compiled: r.compiled, spec: r.spec, contract: r.contract, validation: r.validation, variants: r.variants, exhausted: r.exhausted, diff: r.diff,
     note: r.exhausted.length ? `${r.exhausted.join(', ')} already use the strongest wording for this model. If it still fails, try another model for this kind of subject.` : 'Only the failed must-haves were reworded; the rest of the prompt is unchanged.' };
 }

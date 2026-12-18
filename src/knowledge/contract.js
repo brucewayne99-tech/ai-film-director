@@ -239,6 +239,11 @@ export function buildContract(request, spec = {}, opts = {}) {
   const req = describe(request);
   const region = regionOf(request);
   const country = countryOf(request);
+  // A regional profile only shapes the contract after the owner approved it. Unapproved: the origin the owner named
+  // is still required, but no traits are filled from the profile and nothing is dropped as "outside the range".
+  // approvedProfiles undefined = all (pure callers and tests); the Worker always passes the owner's approved list.
+  const approved = opts.approvedProfiles;
+  const profileOn = Boolean(region) && (approved == null || [...approved].includes(region.key));
   const items = [];
   const subjects = spec.subjects || [];
   const add = (it) => items.push({ subject: 0, locked: false, ...it, label: attrLabel(it.attribute) });
@@ -251,14 +256,14 @@ export function buildContract(request, spec = {}, opts = {}) {
   if (subjects.length || gender) {
     if (gender) add({ attribute: 'gender', severity: 'critical', expected: { value: gender }, source: req.gender ? 'owner' : 'director', locked: Boolean(req.gender) });
     if (age) add({ attribute: 'age', severity: 'critical', expected: { value: age, band: ageBand(age), text: `${age}-year-old` }, source: reqAge ? 'owner' : 'director', locked: Boolean(reqAge) });
-    if (region) add({ attribute: 'origin', severity: 'critical', expected: { region: region.key, country, text: region.phrase(gender || 'person', country) }, source: 'owner', locked: true });
+    if (region) add({ attribute: 'origin', severity: 'critical', expected: { region: region.key, country, text: region.phrase(gender || 'person', country), profile: profileOn }, source: 'owner', locked: true });
     // Visible traits: owner words first, then a matching rule, then the chosen look / Director's spec.
     for (const attr of ['skin', 'hair', 'texture', 'eyes']) {
       const own = req[attr];
       const rule = rules.find((r) => r.attribute === attr);
       // A Director/look trait outside the regional range is not accepted silently: it is dropped here (and flagged by
       // the validator) so the range fill below picks a coherent one instead. Owner words are always kept.
-      const fromSpec = specDesc[attr].filter((x) => !(region && region.uncommon[attr]?.includes(x.cls)) && !(region && attr === 'skin' && region.uncommon.words.includes(x.word)));
+      const fromSpec = specDesc[attr].filter((x) => !(profileOn && region.uncommon[attr]?.includes(x.cls)) && !(profileOn && attr === 'skin' && region.uncommon.words.includes(x.word)));
       const ruleList = rule && rule.value ? traitsIn(`${rule.value} ${attr === 'eyes' ? 'eyes' : attr === 'skin' ? 'skin' : 'hair'}`, attr) : [];
       const pick = own.length ? { list: own, source: 'owner' } : rule && rule.value ? { list: ruleList.length ? ruleList : fromSpec, source: 'rule', rule } : fromSpec.length ? { list: fromSpec, source: 'director' } : null;
       if (!pick || !pick.list.length) continue;
@@ -271,7 +276,7 @@ export function buildContract(request, spec = {}, opts = {}) {
     }
     // Nobody described skin, hair or eyes for a person with a named origin: pick one coherent combination from the
     // regional range (never the same face every time) and show it as the Director's choice.
-    if (region && !opts.noProfileFill) {
+    if (profileOn && !opts.noProfileFill) {
       const missing = ['skin', 'hair', 'eyes'].filter((a) => !items.some((i) => i.attribute === a));
       if (missing.length) {
         const sample = region.samples[hash(`${request}|${opts.seed || ''}`) % region.samples.length];
@@ -299,7 +304,7 @@ export function buildContract(request, spec = {}, opts = {}) {
   if (s0.styling?.wardrobe) add({ attribute: 'outfit', severity: 'important', expected: { text: s0.styling.wardrobe }, source: 'director' });
   if (spec.camera?.shot_size) add({ attribute: 'framing', severity: 'important', expected: { text: spec.camera.shot_size }, source: 'director' });
   const category = [gender || 'person', region?.key || 'any', ageBand(age) || 'any'].join('|');
-  return { request: String(request || '').slice(0, 2000), category, region: region?.key || null, country, gender, age, items, rules: rules.map((r) => r.id) };
+  return { request: String(request || '').slice(0, 2000), category, region: region?.key || null, profile_on: profileOn, country, gender, age, items, rules: rules.map((r) => r.id) };
 }
 
 export const critical = (contract) => (contract?.items || []).filter((i) => i.severity === 'critical');
@@ -334,6 +339,7 @@ export function checkQuestion(it) {
     case 'age': return `The main person looks about ${e.value} (between ${Math.max(21, e.value - 5)} and ${e.value + 6})`;
     case 'origin': {
       const p = PROFILES[e.region];
+      if (e.profile === false || !p) return `The main person matches the described skin tone, hair and eyes (no regional range applied: profile not approved yet)`;
       return `The main person's visible features fall within this range: skin ${p.range.skin}; hair ${p.range.hair}; eyes ${p.range.eyes}`;
     }
     case 'skin': return `Skin tone is ${e.text || e.words.join(' / ')} (not noticeably lighter or darker)`;

@@ -85,8 +85,12 @@ check('frame saved on asset', (await j('POST', `/api/assets/${aid}/frames`, { wh
 // Visual Director on real D1 (migration 5): free paths only; nothing reaches iCreat.
 const vreq = 'Saudi woman, 35, curvy, deep bronze skin, black curly hair, at a Riyadh café';
 const vspec = { kind: 'image', subjects: [{ age: '35', identity: { face: 'porcelain skin, ice-blue eyes' } }], environment: { location: 'Riyadh cafe' } };
+const vc0 = await j('POST', '/api/intelligence/compile', { spec: vspec, model_id: 'aliyun/qwen-image-3-0', request: vreq });
+check('visual compile: unapproved profile adds nothing (owner skin kept, porcelain removed)', vc0.status === 200 && vc0.data.visual?.contract?.profile_on === false && /deep bronze skin/.test(vc0.data.compiled.prompt) && !/porcelain/.test(vc0.data.compiled.prompt), vc0.data.visual?.contract?.profile_on);
+await j('POST', '/api/visual/profiles/gulf/review', { reviewed: true });
 const vc = await j('POST', '/api/intelligence/compile', { spec: vspec, model_id: 'aliyun/qwen-image-3-0', request: vreq });
-check('visual compile: anchor first and drift fixed', vc.status === 200 && /^Main subject: a 35-year-old Saudi Arabian woman/.test(vc.data.compiled?.prompt || '') && !/porcelain|ice-blue/.test(vc.data.compiled.prompt), vc.data.visual?.validation?.status);
+await j('POST', '/api/visual/profiles/gulf/review', { reviewed: false });
+check('visual compile (Gulf approved): anchor first and drift fixed', vc.status === 200 && /^Main subject: a 35-year-old Saudi Arabian woman/.test(vc.data.compiled?.prompt || '') && !/porcelain|ice-blue/.test(vc.data.compiled.prompt), vc.data.visual?.validation?.status);
 const vv = await j('POST', '/api/intelligence/validate', { request: vreq, spec: vspec, model_id: 'aliyun/qwen-image-3-0', prompt: 'A pale blonde woman.' });
 check('visual validate blocks a prompt that drops the must-haves', vv.data.validation?.status === 'blocked');
 const rule = await j('POST', '/api/corrections', { gender: 'woman', region: 'gulf', age_band: 'adult', attribute: 'eyes', model_id: 'aliyun/qwen-image-3-0', value: 'dark brown eyes' });

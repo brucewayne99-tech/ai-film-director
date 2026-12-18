@@ -139,13 +139,13 @@ async function correctionsCard(reload) {
 async function profilesCard(reload) {
   const { profiles } = await api('GET', '/api/visual/profiles');
   return h('div', { class: 'card' }, h('h2', {}, 'Regional range profiles'),
-    h('p', { class: 'small muted' }, 'Broad ranges, not one face. Used to pick a coherent look when nobody described the person, and to notice when a prompt drifts outside the range you did not ask for. Please review them.'),
+    h('p', { class: 'small muted' }, 'Broad ranges, not one face. Once you approve one, it is used to pick a coherent look when nobody described the person, and to notice when a prompt drifts outside the range. Until you approve it, it does nothing: the origin you name is still required, but no traits come from the profile.'),
     profiles.map((p) => h('div', { class: 'card', style: { background: 'var(--bg2)', marginTop: '8px' } },
-      h('div', { class: 'row between' }, h('b', {}, `${p.label} · ${p.ar}`), p.reviewed ? chip('Reviewed by you', 'ok') : chip('Not reviewed yet', 'warn')),
+      h('div', { class: 'row between' }, h('b', {}, `${p.label} · ${p.ar}`), p.reviewed ? chip('Approved: in use', 'ok') : chip('Not approved: not used', 'warn')),
       h('div', { class: 'tiny' }, Object.entries(p.range).map(([k, v]) => h('div', {}, `${k}: ${v}`))),
       h('div', { class: 'tiny faint' }, `Flagged unless you ask for it: hair ${p.uncommon.hair.join(', ') || 'none'}; eyes ${p.uncommon.eyes.join(', ') || 'none'}; words ${p.uncommon.words.join(', ')}`),
       h('details', {}, h('summary', { class: 'tiny' }, `Looks the Director can pick (${p.samples.length})`), h('div', { class: 'tiny muted' }, p.samples.map((s) => h('div', {}, `${s.skin}, ${s.hair}, ${s.eyes}`)))),
-      h('button', { class: 'btn sm', style: { marginTop: '6px' }, onclick: (e) => guard(e.currentTarget, async () => { await api('POST', `/api/visual/profiles/${p.key}/review`, { reviewed: !p.reviewed }); reload(); }) }, p.reviewed ? 'Mark as not reviewed' : 'I reviewed this'))));
+      h('button', { class: 'btn sm', style: { marginTop: '6px' }, onclick: (e) => guard(e.currentTarget, async () => { await api('POST', `/api/visual/profiles/${p.key}/review`, { reviewed: !p.reviewed }); reload(); }) }, p.reviewed ? 'Withdraw approval' : 'Approve and use'))));
 }
 
 async function phrasebookCard() {

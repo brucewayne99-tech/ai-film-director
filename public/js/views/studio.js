@@ -241,7 +241,7 @@ export async function genPanel({ compact = false, kind, shot = null, prompt = ''
       pid, kind, request, getDirector: () => dirSel.value, getModel: () => modelSel.value,
       getRefs: () => refs.map((x) => ({ url: x.url, role: x.role === 'face' ? 'identity' : x.role })),
       getSeconds: () => (ctl.duration ? Number(ctl.duration.value) : undefined), getAspect: () => ctl.aspect?.value,
-      onResult: (r) => { lastSpec = r; }, renderResult,
+      onResult: (r) => { lastSpec = { ...r, request: request.value }; }, renderResult,
     });
     const compose = bp.start, composed = bp.out;
     directorBox.replaceChildren(h('div', { class: 'card', style: { background: 'var(--bg2)', marginBottom: '10px' } }, field(`AI Director for ${kind === 'video' ? 'Video' : 'Image'} Studio`, dirSel), field('Ask the Director', request), bp.el,
@@ -284,6 +284,15 @@ export async function genPanel({ compact = false, kind, shot = null, prompt = ''
     const est = estimate(m, input, n);
     go.dataset.busy = '1';
     setTimeout(() => { delete go.dataset.busy; }, 4000);
+    // Manual Mode: the prompt is sent exactly as typed. No Director, no must-have check, no rewriting.
+    // AI Director mode: a prompt that came from the Director (and may have been edited since) is checked against the
+    // must-haves of that request before the paid confirmation. The check never changes the prompt; the owner can
+    // still generate anyway.
+    if (modes[kind] === 'director' && kind === 'image' && lastSpec?.visual && lastSpec.request && input.prompt?.trim()) {
+      const v = await api('POST', '/api/intelligence/validate', { request: lastSpec.request, spec: lastSpec.spec, model_id: m.id, prompt: input.prompt, negative: input.negative || '', contract: lastSpec.visual.contract, project_id: pid });
+      const crit = v.validation.checks.filter((c) => c.severity === 'critical');
+      if (v.validation.status === 'blocked' && !(await confirmBox(`The must-have check found ${crit.length} problem${crit.length === 1 ? '' : 's'} in this prompt (checked against your last request to the Director):\n${crit.slice(0, 5).map((c) => `• ${c.message}`).join('\n')}\n\nYour prompt was not changed. Generate anyway?`, { title: 'Must-have check', ok: 'Generate anyway' }))) return;
+    }
     if (!(await confirmBox(`Send ${n > 1 ? `${n} paid requests` : 'a paid request'} to ${m.name}?\n${est.text}`, { title: 'Paid generation', ok: 'Generate' }))) return;
     status.textContent = '';
     let allowOverLimit = false;
