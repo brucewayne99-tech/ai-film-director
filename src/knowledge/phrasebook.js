@@ -70,7 +70,7 @@ export function anchor(contract, model, variants = {}) {
     : `${by.age ? `${by.age} ` : ''}${by.gender || 'person'}`;
   // "black curly hair" already carries the texture: do not repeat it.
   if (by.texture && by.hair && by.texture.split(' ').some((w) => w !== 'hair' && by.hair.includes(w))) delete by.texture;
-  const traits = ['skin', 'hair', 'texture', 'eyes', 'body'].map((a) => by[a]).filter(Boolean);
+  const traits = ['explicit', 'skin', 'hair', 'texture', 'eyes', 'body'].map((a) => by[a]).filter(Boolean);
   const count = by.count ? `${cap(by.count)}. ` : '';
   const lead = `${count}Main subject: a ${who}${traits.length ? `, with ${traits.join(', ')}` : ''}.`.replace(/^((?:\S+ ){0,4}?Main subject: )a ([aeiou])/i, '$1an $2');
   const style = MODEL_STYLES[styleKey(model)];

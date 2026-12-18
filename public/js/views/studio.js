@@ -210,7 +210,8 @@ export async function genPanel({ compact = false, kind, shot = null, prompt = ''
       // Visual Director: must-haves and the pre-generation check. Generate stays blocked while a must-have problem is
       // left, unless the owner overrides it.
       const vp = r.visual ? visualPanel(r, { request: () => request.value, spec: () => lastSpec?.spec || r.spec, getModel: () => modelSel.value, promptBox: promptOut, pid,
-        onCompiled: (x) => { lastSpec = { ...lastSpec, spec: x.spec, compiled: x.compiled }; } }) : null;
+        onCompiled: (x) => { lastSpec = { ...lastSpec, spec: x.spec, compiled: x.compiled }; },
+        onAllowTerms: (allow) => { if (lastSpec?.visual) lastSpec = { ...lastSpec, visual: { ...lastSpec.visual, allow_terms: allow } }; } }) : null;
       const blocked = () => { if (vp?.isBlocked()) { toast('A must-have problem is left. Fix it, or tick "Generate anyway".'); return true; } return false; };
       const approve = h('button', { class: 'btn sm primary' }, 'Approve and use prompt');
       approve.onclick = () => { if (blocked()) return; use(); toast('Prompt and settings filled in. Edit freely before generating.', 'ok'); };
@@ -289,7 +290,7 @@ export async function genPanel({ compact = false, kind, shot = null, prompt = ''
     // must-haves of that request before the paid confirmation. The check never changes the prompt; the owner can
     // still generate anyway.
     if (modes[kind] === 'director' && kind === 'image' && lastSpec?.visual && lastSpec.request && input.prompt?.trim()) {
-      const v = await api('POST', '/api/intelligence/validate', { request: lastSpec.request, spec: lastSpec.spec, model_id: m.id, prompt: input.prompt, negative: input.negative || '', contract: lastSpec.visual.contract, project_id: pid });
+      const v = await api('POST', '/api/intelligence/validate', { request: lastSpec.request, spec: lastSpec.spec, model_id: m.id, prompt: input.prompt, negative: input.negative || '', contract: lastSpec.visual.contract, project_id: pid, allow_terms: lastSpec.visual.allow_terms || lastSpec.visual.validation?.allow_terms || [] });
       const crit = v.validation.checks.filter((c) => c.severity === 'critical');
       if (v.validation.status === 'blocked' && !(await confirmBox(`The must-have check found ${crit.length} problem${crit.length === 1 ? '' : 's'} in this prompt (checked against your last request to the Director):\n${crit.slice(0, 5).map((c) => `• ${c.message}`).join('\n')}\n\nYour prompt was not changed. Generate anyway?`, { title: 'Must-have check', ok: 'Generate anyway' }))) return;
     }

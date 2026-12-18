@@ -24,6 +24,28 @@ const MALE_MARKS = /\b(beard|bearded|mustache|moustache|stubble|goatee)\b/i;
 const FEMALE_WORDS = /\b(woman|lady|girl|she|her)\b/i;
 
 const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Is an origin word describing the PERSON's appearance, or something else (architecture, clothing, places, film)?
+// Looks at the words right after it ("European features" vs "European architecture"), and at hyphen suffixes
+// ("European-looking" vs "European-style"). Returns 'appearance', 'context' or 'unclear'.
+const APPEARANCE_NOUNS = new Set(['face', 'faces', 'facial', 'features', 'feature', 'look', 'looks', 'complexion', 'skin', 'eyes', 'hair', 'beauty', 'beauties', 'woman', 'women', 'man', 'men', 'girl', 'girls', 'lady', 'ladies', 'guy', 'model', 'appearance', 'descent', 'heritage', 'ancestry', 'ethnicity', 'bone', 'cheekbones', 'nose', 'lips', 'blood', 'person', 'people', 'type']);
+const CONTEXT_NOUNS = new Set(['architecture', 'architectural', 'building', 'buildings', 'street', 'streets', 'city', 'cities', 'town', 'village', 'cafe', 'café', 'restaurant', 'hotel', 'interior', 'interiors', 'decor', 'furniture', 'coat', 'jacket', 'dress', 'gown', 'suit', 'tailoring', 'fashion', 'clothing', 'clothes', 'outfit', 'wardrobe', 'couture', 'film', 'films', 'cinema', 'photography', 'photo', 'photograph', 'lighting', 'light', 'art', 'painting', 'landscape', 'countryside', 'garden', 'castle', 'palace', 'minimalism', 'minimalist', 'design', 'skincare', 'technique', 'cuisine', 'food', 'car', 'style', 'styling', 'summer', 'winter', 'holiday', 'vacation', 'trip', 'tour', 'market', 'cafes', 'boutique', 'magazine', 'editorial', 'brand', 'luxury', 'aesthetic', 'mood', 'film-look', 'grade', 'tones']);
+export function originUse(text, index, term) {
+  const after = String(text).slice(index + term.length, index + term.length + 60).toLowerCase();
+  if (/^-(looking|featured|faced|skinned|eyed|haired|blooded)/.test(after)) return 'appearance';
+  if (/^-(style|styled|inspired|influenced|era|made|built|designed|themed)/.test(after)) return 'context';
+  const words = after.split(/[,.;:!?()]/)[0].replace(/^[-\s]+/, '').split(/\s+/).filter(Boolean).slice(0, 3).map((w) => w.replace(/[^a-zé-]/g, ''));
+  for (const w of words) {
+    if (APPEARANCE_NOUNS.has(w)) return 'appearance';
+    if (CONTEXT_NOUNS.has(w)) return 'context';
+  }
+  const before = String(text).slice(Math.max(0, index - 30), index).toLowerCase();
+  if (/\b(of|with)\s*$/.test(before) && /^\s*(descent|heritage|origin|ancestry|blood)\b/.test(after)) return 'appearance';
+  return 'unclear';
+}
+const originUses = (text, re) => [...String(text).matchAll(new RegExp(re.source, 'gi'))].map((m) => ({ term: m[0].toLowerCase(), use: originUse(text, m.index, m[0]) }));
+// Dyed, toned or lens wording turns a colour into styling, not a natural trait.
+const STYLED = /(?<![-\w])(dyed|toned|highlights?|balayage|ombr[eé]|bleached|tinted|colou?red (?:contact )?lens(?:es)?|contacts?|lenses|wig)\b/i;
 const firstIndex = (text, re) => { const m = re.exec(text); return m ? m.index : -1; };
 
 function evidence(prompt, it, contract) {
@@ -38,6 +60,7 @@ function evidence(prompt, it, contract) {
       return hit ? low.indexOf(hit.word) : -1;
     }
     case 'body': return buildsIn(prompt).some((b) => e.classes.includes(b)) ? Math.max(0, firstIndex(prompt, /curvy|hourglass|petite|tall|slim|slender|athletic|toned|full-figured|plus-size|build|frame|figure/i)) : -1;
+    case 'explicit': { const at = (e.phrases || [e.text]).map((x) => low.indexOf(String(x).toLowerCase())); return at.every((x) => x >= 0) ? Math.max(...at) : -1; }
     case 'count': return firstIndex(low, new RegExp(`\\b(${e.value}|${['', '', 'two', 'three', 'four', 'five'][e.value]})\\b`));
     default: return 0;
   }
@@ -47,7 +70,8 @@ function evidence(prompt, it, contract) {
 // contract: from buildContract. compiled: from compileSpec (prompt, negative, anchor, subject_texts, model_id).
 // rules: matched correction rules (their avoid terms are checked). request: the owner's words (owner may ask for
 // anything, including traits outside a regional range: owner words are never flagged).
-export function validate({ contract, compiled, spec = {}, rules = [], request = contract?.request || '' }) {
+export function validate({ contract, compiled, spec = {}, rules = [], request = contract?.request || '', allowTerms = [] }) {
+  const allowed = new Set((allowTerms || []).map((t) => String(t).toLowerCase()));
   const checks = [];
   const add = (severity, code, attribute, message, extra = {}) => checks.push({ severity, code, attribute, label: attribute ? attrLabel(attribute) : '', message, ...extra });
   const prompt = String(compiled?.prompt || '');
@@ -65,7 +89,9 @@ export function validate({ contract, compiled, spec = {}, rules = [], request = 
   // 2. Concreteness: origin needs visible traits.
   if (contract?.region) {
     const visible = ['skin', 'hair', 'eyes'].filter((a) => traitsIn(prompt, a).length).length;
-    if (visible < 2) add('critical', 'label_only', 'origin', `The prompt names the origin but describes only ${visible} of skin, hair and eyes. A nationality word alone lets the model fall back to its default face.`, { fixable: true });
+    // A short owner request is fine ("a beautiful Saudi woman"): the Director adds the description. This only flags a
+    // FINAL prompt where the Director failed to add visible details, and it never blocks.
+    if (visible < 2) add('warning', 'label_only', 'origin', `The final prompt names the origin but describes only ${visible} of skin, hair and eyes, so the model may fall back to its default face. The Director should have added them: tap "Fix a must-have" or add them yourself.`);
   }
   // 3. Contradictions: what the prompt says vs. the contract, and against itself.
   const subjectText = [compiled?.anchor?.lead, ...(compiled?.subject_texts || []).slice(0, 1)].filter(Boolean).join('. ');
@@ -76,7 +102,9 @@ export function validate({ contract, compiled, spec = {}, rules = [], request = 
     const found = traitsIn(scope, attr);
     if (it) {
       for (const f of found) {
-        if (it.expected.classes.includes(f.cls) || (attr === 'hair' && f.cls === 'grey' && (contract.age || 0) >= 40)) continue;
+        if (it.expected.classes.includes(f.cls)) continue;
+        // Grey can appear at any adult age; only against a hair colour the owner named is it worth a warning.
+        if (attr === 'hair' && f.cls === 'grey') { if (it.source === 'owner') add('warning', 'shade', attr, `Hair: the prompt adds grey to the ${it.expected.words?.join(' / ')} hair you asked for.`, { fixable: true, term: f.word }); continue; }
         // A shade away from what the OWNER said is still their explicit attribute being changed: Critical.
         if (it.expected.classes.some((c) => near(attr, c, f.cls)) && it.source !== 'owner') add('warning', 'shade', attr, `${attrLabel(attr)}: the prompt also says "${f.word}", a shade away from the required ${it.expected.words?.join(' / ') || it.expected.classes.join(' / ')}.`, { fixable: true, term: f.word });
         else add('critical', 'contradiction', attr, `${attrLabel(attr)} contradicts the requirement: the prompt says "${f.word}" but ${it.source === 'owner' ? 'you asked for' : 'the chosen look is'} ${it.expected.words?.join(' / ') || it.expected.classes.join(' / ')}.`, { fixable: true, term: f.word });
@@ -115,21 +143,29 @@ export function validate({ contract, compiled, spec = {}, rules = [], request = 
   // 4. Drift.
   if (contract?.region) {
     const p = PROFILES[contract.region];
-    const reqLow = String(request).toLowerCase();
-    for (const m of new Set((prompt.match(ORIGIN_DRIFT) || []).map((x) => x.toLowerCase()))) {
-      if (!reqLow.includes(m)) add('critical', 'origin_drift', 'origin', `The prompt names another origin ("${m}") for a ${p.label} request: models will mix in that default face.`, { fixable: true, term: m });
+    // Other origins: only when the DIRECTOR used them for the person's appearance. The owner's own appearance words
+    // ("a Saudi woman with European-looking features") are never touched, and context (architecture, clothing,
+    // places, film or photo style) is never touched. Unclear cases are a note only.
+    const ownerTerms = new Set(originUses(request, ORIGIN_DRIFT).filter((u) => u.use !== 'context').map((u) => u.term));
+    const seen = new Set();
+    for (const u of originUses(prompt, ORIGIN_DRIFT)) {
+      if (ownerTerms.has(u.term) || allowed.has(u.term) || u.use === 'context' || seen.has(`${u.term}|${u.use}`)) continue;
+      seen.add(`${u.term}|${u.use}`);
+      if (u.use === 'appearance') add('critical', 'origin_drift', 'origin', `The Director added "${u.term}" to describe the person, but you asked for a ${p.label} person and did not ask for this: models will mix in that default face.`, { fixable: true, term: u.term, appearanceOnly: true });
+      else add('note', 'origin_unclear', 'origin', `"${u.term}" is in the prompt; it seems to describe the scene, not the person, so it was left as it is.`);
     }
-    // Range checks use the profile's lists, so they only run once the owner approved that profile.
+    // Uncommon but possible traits: a note when the Director chose them, nothing when the owner did. Only for an
+    // approved profile, and never for dyed hair or tinted lenses (styling, not a natural trait).
     for (const attr of (contract.profile_on === false ? [] : ['hair', 'eyes'])) {
       for (const f of traitsIn(scope, attr)) {
-        if (p.uncommon[attr].includes(f.cls) && !ownerSaid(attr, f.cls) && !crit.some((i) => i.attribute === attr && i.source === 'owner' && i.expected.classes.includes(f.cls))) {
-          if (!checks.some((c) => c.attribute === attr && c.term === f.word)) add('critical', 'range_drift', attr, `"${f.word}" ${attr} is outside the usual range for a ${p.label} look and you did not ask for it. Typical: ${p.range[attr]}.`, { fixable: true, term: f.word });
-        }
+        if (!p.uncommon[attr].includes(f.cls) || ownerSaid(attr, f.cls) || crit.some((i) => i.attribute === attr && i.source === 'owner' && i.expected.classes.includes(f.cls))) continue;
+        const clause = scope.split(/[,.;]/).find((c) => c.toLowerCase().includes(f.word)) || '';
+        if (STYLED.test(clause)) continue;
+        if (!checks.some((c) => c.attribute === attr && c.term === f.word)) add('note', 'uncommon', attr, `"${f.word}" ${attr} is uncommon (but possible) for a ${p.label} look and you didn't ask for it. Keep it, or change it.`, { term: f.word });
       }
     }
-    for (const w of (contract.profile_on === false ? [] : p.uncommon.words)) if (new RegExp(`\\b${esc(w)}\\b`, 'i').test(prompt) && !reqLow.includes(w)) add('critical', 'range_drift', 'skin', `"${w}" skin wording is outside the requested look (typical: ${p.range.skin}).`, { fixable: true, term: w });
   }
-  for (const m of new Set((prompt.match(STYLE_DRIFT) || []).map((x) => x.toLowerCase()))) if (!String(request).toLowerCase().includes(m) && !checks.some((c) => c.term === m)) add('warning', 'style_drift', 'origin', `"${m}" tends to pull image models toward one pale default face.`, { fixable: true, term: m });
+  for (const m of new Set((prompt.match(STYLE_DRIFT) || []).map((x) => x.toLowerCase()))) if (!String(request).toLowerCase().includes(m) && !checks.some((c) => c.term === m)) add('note', 'style_drift', 'origin', `"${m}" tends to pull image models toward one pale default face. Kept; change it if that is not what you want.`, { term: m });
   for (const r of rules) for (const t of r.avoid || []) if (t && new RegExp(`\\b${esc(t)}\\b`, 'i').test(prompt)) add('critical', 'corrected_before', r.attribute, `"${t}" is in the prompt, but you corrected this before for ${r.category_label || 'this kind of subject'} on this model.`, { fixable: true, term: t, rule_id: r.id });
   // 5. Model risks.
   if (sk === 'hy-image') add('info', 'rewriter', null, 'Hy Image 3.5 rewrites prompts internally (no switch on iCreat): Critical traits are stated first and again at the end to survive it.');
@@ -138,7 +174,7 @@ export function validate({ contract, compiled, spec = {}, rules = [], request = 
   const crits = checks.filter((c) => c.severity === 'critical');
   return {
     status: crits.length ? 'blocked' : 'pass',
-    critical: crits.length, warnings: checks.filter((c) => c.severity === 'warning').length,
+    critical: crits.length, warnings: checks.filter((c) => c.severity === 'warning').length, notes: checks.filter((c) => c.severity === 'note').length,
     checks, model_style: sk,
   };
 }
@@ -148,16 +184,20 @@ export function validate({ contract, compiled, spec = {}, rules = [], request = 
 export function autofix(spec0, report, { locks = spec0.locks || [] } = {}) {
   const spec = JSON.parse(JSON.stringify(spec0));
   const fixes = [];
-  const terms = [...new Set(report.checks.filter((c) => c.fixable && c.term).map((c) => c.term.toLowerCase()))];
+  const terms = [...new Set(report.checks.filter((c) => c.fixable && c.term && !c.appearanceOnly).map((c) => c.term.toLowerCase()))];
+  // Origin words are removed only where they describe the person ("European features"), never in context phrases.
+  const appearanceTerms = [...new Set(report.checks.filter((c) => c.fixable && c.term && c.appearanceOnly).map((c) => c.term.toLowerCase()))];
   const negTerms = [...new Set(report.checks.filter((c) => c.negTerm).map((c) => c.negTerm.toLowerCase()))];
-  if (!terms.length && !negTerms.length) return { spec, fixes };
+  if (!terms.length && !negTerms.length && !appearanceTerms.length) return { spec, fixes };
   const locked = (path) => locks.some((l) => path === l || path.startsWith(`${l}.`));
   const clean = (text, path) => {
     if (!text || locked(path)) return text;
     const clauses = String(text).split(/(?<=[,;])\s*/);
-    const kept = clauses.filter((c) => !terms.some((t) => new RegExp(`(^|[^a-z-])${esc(t)}([^a-z-]|$)`, 'i').test(c)));
+    const hitTerm = (c) => terms.find((t) => new RegExp(`(^|[^a-z-])${esc(t)}([^a-z-]|$)`, 'i').test(c))
+      || appearanceTerms.find((t) => originUses(c, new RegExp(`\\b${esc(t)}\\b`)).some((u) => u.use === 'appearance'));
+    const kept = clauses.filter((c) => !hitTerm(c));
     if (kept.length === clauses.length) return text;
-    fixes.push({ path, removed: clauses.filter((c) => !kept.includes(c)).map((c) => c.replace(/[,;]\s*$/, '').trim()) });
+    for (const c of clauses.filter((x) => !kept.includes(x))) fixes.push({ path, removed: [c.replace(/[,;]\s*$/, '').trim()], term: hitTerm(c), restorable: appearanceTerms.includes(hitTerm(c)) });
     return kept.join(' ').replace(/[,;]\s*$/, '').trim();
   };
   (spec.subjects || []).forEach((s, i) => {

@@ -11,7 +11,7 @@ import { getModel } from '../catalog/models.js';
 import { effectiveConfig, systemPrompt } from '../director/config.js';
 import { strategyFor, directorCall } from '../director/adapter.js';
 import { getDirector } from '../routes/directors.js';
-import { getModes } from '../routes/studio.js';
+import { getModes, getPref, setPref } from '../routes/studio.js';
 import { recordUsage } from '../routes/projects.js';
 import { retrieve, retrieveRefs, activePreferences, contextBlock } from './retrieve.js';
 import { SPEC_SCHEMA, normalizeSpec, patchSpec, draftSpec } from './spec.js';
@@ -21,7 +21,9 @@ import { analyzeScene, directPhotography, isLocked } from './photo.js';
 import { impliedLook, regionalize } from './looks.js';
 import { detectMode, planQuestions, applyAnswers, ownerBlock, rememberable, creativeSummary, publicAnalysis, parseReply } from './questions.js';
 import { savePreference } from './feedback.js';
-import { buildContract } from './contract.js';
+import { buildContract, regionOf, genderOf, describe } from './contract.js';
+import { choosePerson, ownerDescribed, wantsSimilar, loadMemory, saveMemory } from './diversity.js';
+import { ageFrom, BEAUTY_RE, HIJAB_RE } from './looks.js';
 import { directVisual, repair as repairVisual } from './visual.js';
 import { matchRules, markApplied, contextTags } from './corrections.js';
 import { validate } from './validator.js';
@@ -136,19 +138,42 @@ export async function compose(env, db, body, opts = {}) {
   }
   // Owner choices are applied last-but-one and locked; the photography engine then fills only open fields.
   const applied = applyAnswers(spec, answers, { request, kind, characters });
-  // Owner's standing direction: "a (beautiful) Saudi/Gulf woman" gets one of the Gulf-aesthetic looks unless the
-  // owner chose or described the face. Shown in the summary as the Director's choice so it is easy to change.
-  const il = impliedLook(request, request);
+  // A person the owner did not describe gets a full visible description from the diversity library (five balanced
+  // skin bands, eight features chosen separately, no repeat of a recent face in this project). Owner words, looks
+  // picked in the look picker and approved project characters are never replaced. Gulf signature glam is no longer
+  // an automatic default: it stays one tap away in the look picker.
+  const il = impliedLook(request, request, { describeOnly: true });
   const lookDecisions = [];
-  if (il && !isLocked(applied.locks, 'subjects.0.identity.face') && !(applied.spec.subjects?.[0]?.name && characters.includes(applied.spec.subjects[0].name))) {
-    if (!applied.spec.subjects.length) applied.spec.subjects.push(normalizeSpec({ subjects: [{ age: 'young adult woman, about 23' }] }, { kind }).spec.subjects[0]);
+  let chosen = null;
+  const s0name = applied.spec.subjects?.[0]?.name;
+  const isCharacter = Boolean(s0name && characters.includes(s0name));
+  const region = regionOf(request);
+  const gender = genderOf(request) || genderOf([applied.spec.subjects?.[0]?.age, applied.spec.subjects?.[0]?.identity?.face].join(' '));
+  if (kind === 'image' && region && ['woman', 'man'].includes(gender) && !isLocked(applied.locks, 'subjects.0.identity.face') && !isCharacter) {
+    if (!applied.spec.subjects.length) applied.spec.subjects.push(normalizeSpec({ subjects: [{ age: gender === 'woman' ? 'young adult woman, about 23' : 'adult man' }] }, { kind }).spec.subjects[0]);
+    const s0 = applied.spec.subjects[0];
+    if (il?.age && !isLocked(applied.locks, 'subjects.0.age') && (/\d/.test(il.age) || !/\d/.test(s0.age || ''))) s0.age = il.age;
+    const owner = ownerDescribed(request, describe);
+    for (const k of ['face', 'eyes', 'brows', 'nose', 'lips', 'skin', 'hair']) if (isLocked(applied.locks, `subjects.0.identity.${k}`)) owner[k === 'eyes' ? 'eyeColor' : k] = true;
+    const mem = await loadMemory(db, getPref, projectId);
+    const similar = wantsSimilar(request, body);
+    chosen = choosePerson({ gender, age: ageFrom(request) || Number(String(s0.age || '').match(/\d{2}/)?.[0]) || null, owner, recent: mem.recent, bandCounts: mem.bandCounts, similar, covered: HIJAB_RE.test(request), rng: opts.rng });
+    s0.identity = { ...s0.identity };
+    for (const [k, v] of Object.entries(chosen.fields)) if (!isLocked(applied.locks, `subjects.0.identity.${k}`)) s0.identity[k] = v;
+    if (gender === 'woman' && BEAUTY_RE.test(request) && !/beautiful/i.test(s0.identity.face || '')) s0.identity.face = `strikingly beautiful, ${s0.identity.face || ''}`.replace(/,\s*$/, '');
+    if (chosen.makeup && !/makeup|make-up|lipstick|eyeliner|مكياج|ميكب/i.test(request) && !isLocked(applied.locks, 'subjects.0.styling.makeup')) s0.styling = { ...s0.styling, makeup: chosen.makeup };
+    await saveMemory(db, setPref, projectId, mem, chosen.features);
+    lookDecisions.push({ path: 'subjects.0.identity.face', label: 'Look', value: chosen.text, by: 'director',
+      why: chosen.reused ? 'You asked for similar-looking people: the Director kept the same natural features as the last person and changed only the styling.'
+        : `You didn't describe ${gender === 'woman' ? 'her' : 'him'}, so the Director chose a look${chosen.seed ? ` (starting idea: ${chosen.seed})` : ''}, varied from the recent people in this project. Change it any time with Change look.` });
+  } else if (il && !isLocked(applied.locks, 'subjects.0.identity.face') && !isCharacter && il.prefix && applied.spec.subjects?.[0]) {
     const s0 = applied.spec.subjects[0];
     if (il.age && !isLocked(applied.locks, 'subjects.0.age') && (/\d/.test(il.age) || !/\d/.test(s0.age || ''))) s0.age = il.age;
-    if (il.look) s0.identity = { ...s0.identity, face: il.text, eyes: '', brows: '', nose: '', lips: '', hair: s0.identity?.hair && isLocked(applied.locks, 'subjects.0.identity.hair') ? s0.identity.hair : '' };
-    else if (!/beautiful/i.test(s0.identity?.face || '')) s0.identity = { ...s0.identity, face: `${il.prefix}${s0.identity?.face || ''}` };
+    if (!/beautiful/i.test(s0.identity?.face || '')) s0.identity = { ...s0.identity, face: `${il.prefix}${s0.identity?.face || ''}` };
     lookDecisions.push({ path: 'subjects.0.identity.face', label: 'Look', value: s0.identity.face, why: il.why, by: 'director' });
-  } else if (il && applied.spec.subjects?.[0]?.identity?.face) {
-    // The owner picked or described a look: keep it, and still say who she is (Saudi/Gulf, her age) to the model.
+  }
+  if (region && applied.spec.subjects?.[0]?.identity?.face && (isLocked(applied.locks, 'subjects.0.identity.face') || isCharacter)) {
+    // The owner picked or described a look: keep it, and still say who she is (origin, age) to the model.
     applied.spec.subjects[0].identity.face = regionalize(applied.spec.subjects[0].identity.face, request);
   }
   const analysis = analyzeScene(request, applied.spec, { kind });
@@ -234,7 +259,8 @@ export async function validateEdited(db, body) {
   const { rules } = await matchRules(db, { gender: pre.gender, region: pre.region, age_band: pre.age ? (pre.age < 30 ? 'young' : pre.age < 45 ? 'adult' : 'mature') : '', model_id: model.id, context: contextTags(spec), project_id: str(body.project_id, 40) || null, ownerAttrs });
   const contract = body.contract && typeof body.contract === 'object' ? body.contract : buildContract(request, spec, { rules, seed: request, approvedProfiles: await approvedProfiles(db) });
   const compiled = { prompt: str(body.prompt, 12000), negative: str(body.negative, 2000), model_id: model.id, playbook: model.playbookKey, subject_texts: [] };
-  return { validation: validate({ contract, compiled, spec, rules, request }), contract, model_style: styleKey(model) };
+  const allowTerms = (Array.isArray(body.allow_terms) ? body.allow_terms : []).map((t) => str(t, 60)).filter(Boolean).slice(0, 20);
+  return { validation: { ...validate({ contract, compiled, spec, rules, request, allowTerms }), allow_terms: allowTerms }, contract, model_style: styleKey(model) };
 }
 
 // Targeted repair after a Critical failure (from the checker or the owner's reject reasons).
@@ -248,7 +274,7 @@ export async function repairRoute(db, body) {
   const request = str(body.request, 8000);
   const pre = buildContract(request, spec, { noProfileFill: true });
   const { rules } = await matchRules(db, { gender: pre.gender, region: pre.region, age_band: pre.age ? (pre.age < 30 ? 'young' : pre.age < 45 ? 'adult' : 'mature') : '', model_id: model.id, context: contextTags(spec), project_id: str(body.project_id, 40) || null, ownerAttrs: pre.items.filter((i) => i.source === 'owner').map((i) => i.attribute) });
-  const r = repairVisual(request, spec, model, { failed, variants: body.variants || {}, rules, approvedProfiles: await approvedProfiles(db) });
+  const r = repairVisual(request, spec, model, { failed, variants: body.variants || {}, rules, approvedProfiles: await approvedProfiles(db), allowTerms: (Array.isArray(body.allow_terms) ? body.allow_terms : []).map((t) => str(t, 60)).filter(Boolean).slice(0, 20) });
   return { compiled: r.compiled, spec: r.spec, contract: r.contract, validation: r.validation, variants: r.variants, exhausted: r.exhausted, diff: r.diff,
     note: r.exhausted.length ? `${r.exhausted.join(', ')} already use the strongest wording for this model. If it still fails, try another model for this kind of subject.` : 'Only the failed must-haves were reworded; the rest of the prompt is unchanged.' };
 }

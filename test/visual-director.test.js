@@ -10,7 +10,7 @@ import { buildPayload } from '../src/catalog/adapters.js';
 import { buildContract, describe, regionOf } from '../src/knowledge/contract.js';
 import { validate, autofix } from '../src/knowledge/validator.js';
 import { compileSpec, jobInput } from '../src/knowledge/compiler.js';
-import { directVisual, repair } from '../src/knowledge/visual.js';
+import { directVisual, repair, ownerMissing } from '../src/knowledge/visual.js';
 import { critique, visionPrompt } from '../src/knowledge/critic.js';
 import { draftSpec, normalizeSpec } from '../src/knowledge/spec.js';
 import { saveRule, matchRules, recordRuleOutcome, promoteRule } from '../src/knowledge/corrections.js';
@@ -53,23 +53,31 @@ test('Contract: Arabic trait words and "dark eyes" are read per attribute, never
   assert.equal(regionOf('a woman in Paris'), null);
 });
 
-test('Contract: a Director trait outside the regional range is not accepted as the look; a coherent one is picked instead', () => {
-  const s = spec({ subjects: [{ age: '23', identity: { face: 'ice-blue eyes, platinum blonde hair, porcelain skin' } }] });
+test('Contract: an uncommon trait the Director chose is kept as its choice (a note, never replaced or removed)', () => {
+  const s = spec({ subjects: [{ age: '23', identity: { face: 'ice-blue eyes, black hair, olive skin' } }] });
   const c = buildContract('Saudi woman, 23', s);
-  const traits = Object.fromEntries(c.items.filter((i) => ['skin', 'hair', 'eyes'].includes(i.attribute)).map((i) => [i.attribute, i]));
-  assert.ok(!['blue', 'grey'].includes(traits.eyes.expected.classes[0]));
-  assert.ok(!['blonde', 'red'].includes(traits.hair.expected.classes[0]));
-  assert.equal(traits.eyes.source, 'profile');
+  const eyes = c.items.find((i) => i.attribute === 'eyes');
+  assert.deepEqual(eyes.expected.classes, ['blue']); assert.equal(eyes.source, 'director');
+  const v = validate({ contract: c, request: 'Saudi woman, 23', compiled: prompt('Main subject: a 23-year-old Saudi Arabian woman with Khaleeji Arab features, olive skin, black hair, ice-blue eyes.') });
+  assert.equal(v.status, 'pass');
+  assert.ok(v.checks.some((x) => x.code === 'uncommon' && x.severity === 'note' && x.attribute === 'eyes'), JSON.stringify(v.checks));
+  // Dyed hair and tinted lenses are styling, not natural traits: no note.
+  const v2 = validate({ contract: buildContract('Saudi woman, 23', spec({ subjects: [{ age: '23', identity: { face: 'olive skin, dark brown eyes, dyed honey-blonde hair' } }] })), request: 'Saudi woman, 23', compiled: prompt('Main subject: a 23-year-old Saudi Arabian woman with Khaleeji Arab features, olive skin, dyed honey-blonde hair, dark brown eyes with grey tinted lenses.') });
+  assert.ok(!v2.checks.some((x) => x.code === 'uncommon'), JSON.stringify(v2.checks));
 });
 
 // ---- Validator: missing, contradictory, wrong identity ----------------------------------------------------------
-test('Validator: missing must-haves and a nationality label without visible traits are blocked', () => {
+test('Validator: missing must-haves are blocked; a final prompt without visible traits is flagged, never blocked', () => {
   const c = buildContract(R2, spec({}));
   const v = validate({ contract: c, compiled: prompt('A photo of a Saudi woman at a café, cinematic light.'), request: R2 });
   assert.equal(v.status, 'blocked');
   const cs = codes(v);
   for (const a of ['age', 'skin', 'hair', 'body']) assert.ok(cs.includes(`missing:${a}`), `missing ${a}: ${cs}`);
-  assert.ok(cs.includes('label_only:origin'));
+  // A short owner request ("a beautiful Saudi woman") is never blocked for naming only the origin.
+  const short = 'a beautiful Saudi woman';
+  const v2 = validate({ contract: buildContract(short, spec({}), { approvedProfiles: [] }), request: short, compiled: prompt('A beautiful Saudi Arabian woman at a café.') });
+  assert.equal(v2.status, 'pass');
+  assert.ok(codes(v2, 'warning').includes('label_only:origin'), 'flagged only because the final prompt lacks the details');
 });
 
 test('Validator: contradictions with the requirement and inside the prompt are Critical', () => {
@@ -108,34 +116,39 @@ test('Validator: the owner contradicting themselves becomes a question, not a si
   assert.ok(own); assert.equal(own.fixable, false); assert.match(own.message, /Which one do you want/);
 });
 
-test('Validator: wrong visual identity (another origin, traits outside the range, pale-default wording) is caught; owner requests are not', () => {
+test('Validator: origin drift is only the Director\'s own appearance words; owner words and context are never touched', () => {
   const req = 'beautiful Saudi woman, 23';
   const c = buildContract(req, spec({}));
-  const v = validate({ contract: c, request: req, compiled: prompt('Main subject: a 23-year-old Saudi Arabian woman, Nordic beauty, porcelain skin, platinum blonde hair, ice-blue eyes.') });
-  const cs = codes(v);
-  assert.ok(cs.includes('origin_drift:origin'), cs);
-  assert.ok(cs.includes('range_drift:hair') || cs.includes('contradiction:hair'), cs);
-  assert.ok(cs.includes('range_drift:eyes') || cs.includes('contradiction:eyes'), cs);
-  assert.ok(cs.some((x) => x.endsWith(':skin')), cs);
-  // The owner asks for blue eyes: that is their choice and is not flagged.
-  const own = 'Saudi woman, 23, blue eyes';
-  const c2 = buildContract(own, spec({}));
-  const v2 = validate({ contract: c2, request: own, compiled: prompt('Main subject: a 23-year-old Saudi Arabian woman with Khaleeji Arab features, olive skin, black hair, blue eyes.') });
-  assert.ok(!v2.checks.some((x) => x.attribute === 'eyes' && x.severity === 'critical'), JSON.stringify(v2.checks));
-  assert.equal(v2.status, 'pass');
+  const v = validate({ contract: c, request: req, compiled: prompt('Main subject: a 23-year-old Saudi Arabian woman with European features, olive skin, black hair, dark brown eyes, in front of European architecture, wearing a European-style tailored coat, shot in a Scandinavian minimalist interior, Nordic beauty.') });
+  const drift = v.checks.filter((x) => x.code === 'origin_drift').map((x) => x.term);
+  assert.deepEqual(drift.sort(), ['european', 'nordic'], JSON.stringify(v.checks));
+  assert.ok(!v.checks.some((x) => x.code === 'origin_drift' && /scandinavian/.test(x.term)), 'context left alone');
+  // The owner asks for European-looking features: kept exactly, nothing flagged or removed (full pipeline).
+  const own = 'Saudi woman, 23, with European-looking features, blue eyes, natural blonde hair';
+  const r2 = directVisual(own, spec({}), getModel(QWEN));
+  assert.ok(['pass', 'fixed'].includes(r2.validation.status), JSON.stringify(r2.validation.checks));
+  assert.ok(!r2.validation.checks.some((x) => ['origin_drift', 'uncommon'].includes(x.code)), JSON.stringify(r2.validation.checks));
+  assert.match(r2.compiled.prompt, /European-looking features/); assert.match(r2.compiled.prompt, /blue eyes/); assert.match(r2.compiled.prompt, /natural blonde hair/);
+  // Fair skin is never treated as European-looking.
+  const v3 = validate({ contract: buildContract(req, spec({}), { approvedProfiles: [] }), request: req, compiled: prompt('Main subject: a 23-year-old Saudi Arabian woman with Khaleeji Arab features, fair porcelain skin, black hair, dark brown eyes.') });
+  assert.ok(!v3.checks.some((x) => (x.attribute === 'skin' && x.severity === 'critical') || x.code === 'origin_drift' || x.code === 'style_drift'), JSON.stringify(v3.checks));
+  // A restored phrase (one tap "put it back") is accepted.
+  const v4 = validate({ contract: buildContract(req, spec({}), { approvedProfiles: [] }), request: req, allowTerms: ['european'], compiled: prompt('Main subject: a 23-year-old Saudi Arabian woman with European features, olive skin, black hair, dark brown eyes.') });
+  assert.equal(v4.status, 'pass');
 });
 
-test('Autofix removes the Director\'s drifting clauses but never touches owner-locked fields', () => {
-  const s = spec({ subjects: [{ age: '35', identity: { face: 'oval face, porcelain skin, ice-blue eyes', hair: 'platinum blonde hair' }, physique: { build: 'slim model-like frame' } }], style: { realism: ['Nordic beauty editorial'] }, negatives: ['dark skin', 'text'] });
+test('Autofix removes the Director\'s drifting clauses but never touches owner-locked fields or context', () => {
+  const s = spec({ subjects: [{ age: '35', identity: { face: 'oval face, porcelain skin, European features', hair: 'platinum blonde hair' }, physique: { build: 'slim model-like frame' } }], style: { realism: ['European art-house film grain'] }, negatives: ['dark skin', 'text'] });
   s.locks = ['subjects.0.identity.hair'];
   const c = buildContract(R2, s);
   const report = validate({ contract: c, compiled: compileSpec(s, getModel(QWEN), { contract: c }), spec: s, request: R2 });
   const { spec: fixed, fixes } = autofix(s, report);
-  assert.doesNotMatch(fixed.subjects[0].identity.face, /porcelain|ice-blue/);
+  assert.doesNotMatch(fixed.subjects[0].identity.face, /porcelain|European/);
   assert.match(fixed.subjects[0].identity.face, /oval face/);
   assert.equal(fixed.subjects[0].identity.hair, 'platinum blonde hair', 'locked field untouched');
   assert.ok(!fixed.negatives.includes('dark skin'));
-  assert.ok(fixes.length >= 3);
+  assert.ok(fixed.style.realism.includes('European art-house film grain'), 'context phrase kept');
+  assert.ok(fixes.some((f) => f.restorable && f.term === 'european'), 'removed origin phrase can be put back');
 });
 
 test('Visual pipeline: a drifting Director spec is fixed before the owner sees it, on all four models', () => {
@@ -143,10 +156,24 @@ test('Visual pipeline: a drifting Director spec is fixed before the owner sees i
   for (const id of FOUR) {
     const r = directVisual(R2, s, getModel(id));
     assert.equal(r.validation.status, 'fixed', `${id}: ${JSON.stringify(r.validation.checks.filter((c) => c.severity === 'critical'))}`);
-    assert.ok(r.validation.before.critical >= 5);
+    assert.ok(r.validation.before.critical >= 4);
     assert.match(r.compiled.prompt, /^Main subject: a 35-year-old Saudi Arabian woman with Khaleeji Arab features, with deep bronze skin, black curly hair/);
-    assert.doesNotMatch(r.compiled.prompt, /porcelain|ice-blue|platinum|nordic|slim model/i);
+    assert.doesNotMatch(r.compiled.prompt, /porcelain|platinum|nordic|slim model/i);
+    assert.match(r.compiled.prompt, /ice-blue eyes/, 'an uncommon eye colour the Director chose is kept (note only)');
   }
+});
+
+test('Safety net: an automatic fix that would remove a trait the owner asked for is undone', () => {
+  // The owner asked for "European-looking" features and the Director also wrote a conflicting skin clause next to it.
+  const req = 'Saudi woman, 30, deep brown skin, European-looking features';
+  const s = spec({ subjects: [{ age: '30', identity: { face: 'European-looking features with fair skin' } }] });
+  const r = directVisual(req, s, getModel(QWEN));
+  assert.match(r.compiled.prompt, /European-looking features/, 'owner words still there');
+  assert.ok(r.contract.items.some((i) => i.attribute === 'explicit' && i.locked && /European-looking features/.test(i.expected.text)));
+  assert.doesNotMatch(r.compiled.prompt, /fair skin/, 'the Director\'s contradicting skin clause was still fixed');
+  // The check behind the undo: a prompt that lost an owner trait is detected.
+  assert.deepEqual(ownerMissing(r.contract, 'A 30-year-old Saudi Arabian woman with deep brown skin.'), ['explicit']);
+  assert.deepEqual(ownerMissing(r.contract, r.compiled.prompt), []);
 });
 
 // ---- Compiler per model ------------------------------------------------------------------------------------------
@@ -186,7 +213,7 @@ test('Critic: must-have failures are a major mismatch, minor ones are not; the c
   const vp = visionPrompt(s, c);
   assert.match(vp, /Never name or guess anyone's nationality or ethnicity/);
   assert.match(vp, /Skin tone is deep bronze skin/);
-  assert.match(vp, /skin from light wheat/);
+  assert.match(vp, /skin fair, light and light-medium through olive/);
   const minorOnly = critique(s, QWEN, {}, { checks: [{ requirement: 'Hands and fingers look natural', status: 'fail' }] }, c);
   assert.equal(minorOnly.major_mismatch, false);
   assert.equal(minorOnly.minor_differences.length, 1);
@@ -345,25 +372,27 @@ test('A regional profile shapes nothing until the owner approves it', async () =
   assert.equal(off.contract.profile_on, false);
   assert.ok(off.contract.items.some((i) => i.attribute === 'origin'), 'the origin the owner named is still required');
   assert.ok(!off.contract.items.some((i) => i.source === 'profile'), 'no traits filled from an unapproved profile');
-  assert.ok(!off.validation.checks.some((c) => c.code === 'range_drift'), 'no range checks from an unapproved profile');
+  assert.ok(!off.validation.checks.some((c) => ['uncommon', 'range_drift'].includes(c.code)), 'no range notes from an unapproved profile');
   assert.match(off.compiled.prompt, /Saudi Arabian woman/);
-  const on = directVisual(req, drift, getModel(QWEN), { approvedProfiles: ['gulf'] });
+  const on = directVisual(req, spec({ subjects: [{ age: '23', identity: { face: 'ice-blue eyes' } }] }), getModel(QWEN), { approvedProfiles: ['gulf'] });
   assert.equal(on.contract.profile_on, true);
-  assert.ok(on.contract.items.some((i) => i.source === 'profile'));
-  assert.doesNotMatch(on.compiled.prompt, /ice-blue/);
-  // Approving Levant does not switch Gulf on.
-  assert.equal(directVisual(req, drift, getModel(QWEN), { approvedProfiles: ['levant'] }).contract.profile_on, false);
-  // Through the API: the approval stored in the Visual Director tab is what turns it on.
+  assert.ok(on.contract.items.some((i) => i.source === 'profile'), 'missing skin and hair filled from the approved range');
+  assert.match(on.compiled.prompt, /ice-blue/, 'uncommon but possible: kept');
+  assert.ok(on.validation.checks.some((c) => c.code === 'uncommon' && c.severity === 'note'));
+  assert.equal(directVisual(req, drift, getModel(QWEN), { approvedProfiles: ['levant'] }).contract.profile_on, false, 'approving Levant does not switch Gulf on');
+  // Through the API: both profiles are off by default; the approval stored in the Visual Director tab turns one on.
   const env = makeEnv();
   const api = client(env, await signIn(env));
-  const ed = (await api('POST', '/api/intelligence/validate', { request: req, spec: drift, model_id: QWEN, prompt: 'A 23-year-old Saudi Arabian woman with Khaleeji Arab features, ice-blue eyes, black hair, olive skin.' })).data;
+  const list = (await api('GET', '/api/visual/profiles')).data.profiles;
+  assert.ok(list.every((p) => !p.reviewed), 'both profiles start disabled');
+  const body = { request: req, spec: drift, model_id: QWEN, prompt: 'A 23-year-old Saudi Arabian woman with Khaleeji Arab features, ice-blue eyes, black hair, olive skin.' };
+  const ed = (await api('POST', '/api/intelligence/validate', body)).data;
   assert.equal(ed.contract.profile_on, false);
-  assert.ok(!ed.validation.checks.some((c) => c.code === 'range_drift'));
+  assert.ok(!ed.validation.checks.some((c) => c.code === 'uncommon'));
   await api('POST', '/api/visual/profiles/gulf/review', { reviewed: true });
-  const ed2 = (await api('POST', '/api/intelligence/validate', { request: req, spec: drift, model_id: QWEN, prompt: 'A 23-year-old Saudi Arabian woman with Khaleeji Arab features, ice-blue eyes, black hair, olive skin.' })).data;
+  const ed2 = (await api('POST', '/api/intelligence/validate', body)).data;
   assert.equal(ed2.contract.profile_on, true);
-  assert.ok(ed2.validation.checks.some((c) => c.severity === 'critical' && c.attribute === 'eyes'), JSON.stringify(ed2.validation.checks));
-  assert.ok(!ed.validation.checks.some((c) => c.severity === 'critical' && c.attribute === 'eyes'), 'unapproved: blue eyes are not judged against the range');
+  assert.equal(ed2.validation.status, ed.validation.status, 'approving a profile never turns a pass into a block');
 });
 
 test('Manual Mode: Generate sends the owner\'s prompt exactly as typed on every model, with no Director call, even with profiles approved and corrections saved', async (t) => {

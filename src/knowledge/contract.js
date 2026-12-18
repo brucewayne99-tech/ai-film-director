@@ -17,7 +17,7 @@ export const TRAITS = {
     classes: {
       fair: ['fair', 'light', 'pale', 'porcelain', 'alabaster', 'ivory', 'milky', 'rosy-pale', 'بيضاء', 'بيضا', 'فاتحة', 'فاتح', 'ابيض', 'أبيض'],
       medium: ['wheat', 'wheatish', 'wheat-toned', 'olive', 'honey', 'honey-tan', 'medium', 'light-medium', 'beige', 'caramel', 'golden-tan', 'tan', 'tanned', 'sun-kissed', 'حنطية', 'حنطي', 'قمحية', 'قمحي', 'حنطاوية'],
-      deep: ['bronze', 'bronzed', 'deep', 'dark', 'deep-brown', 'brown', 'ebony', 'mocha', 'chocolate', 'umber', 'سمراء', 'سمرا', 'اسمر', 'أسمر', 'سمراوية', 'داكنة', 'غامقة'],
+      deep: ['bronze', 'bronzed', 'deep', 'dark', 'deep-brown', 'medium-deep', 'brown', 'ebony', 'mocha', 'chocolate', 'umber', 'سمراء', 'سمرا', 'اسمر', 'أسمر', 'سمراوية', 'داكنة', 'غامقة'],
     },
   },
   hair: {
@@ -70,48 +70,50 @@ const YOUNG_WORDS = /\b(teen|teenage|girlish|childlike|baby[- ]faced|very young|
 const NUM_WORDS = { two: 2, three: 3, four: 4, five: 5, couple: 2, pair: 2, 'اثنين': 2, 'اثنتين': 2, 'ثلاث': 3, 'ثلاثة': 3, 'اربع': 4, 'أربع': 4 };
 
 // ---- Regional range profiles ------------------------------------------------------------------------------------
-// Written in our own words as broad ranges, for the owner to review before use (reviewed state lives in prefs).
-// `uncommon` lists traits that sit outside the usual spread: a prompt that adds them without the owner asking is a
-// likely drift toward a model's default face. The owner can always ask for them; owner words win.
+// Written in our own words as broad ranges (owner-revised 2026-12-18). They GUIDE the Director when nobody described
+// the person; they never classify, reject or rewrite anyone, and they are off until the owner approves each one.
+// `uncommon` lists traits that are possible but less common: when the Director adds one the owner did not ask for,
+// the check shows a note (never a block, never a removal). Owner words always win.
 export const PROFILES = {
   gulf: {
     key: 'gulf', label: 'Saudi / Gulf (Khaleeji)', ar: 'سعودي / خليجي',
     match: /\b(saudi|ksa|gulf|khaleeji|khaleegi|emirati|kuwaiti|qatari|bahraini|omani|riyadh|jeddah|dammam|dubai|abu dhabi|najdi|hijazi)\b|سعودي|سعودية|سعوديه|خليجي|خليجية|خليجيه|اماراتي|إماراتي|اماراتية|كويتي|كويتية|قطري|قطرية|بحريني|بحرينية|عماني|عمانية|نجدية|حجازية/i,
     range: {
-      skin: 'from light wheat through olive and golden tan to deep bronze; warm or neutral undertones',
-      hair: 'black or dark brown, from straight to curly; grey with age',
-      eyes: 'mostly dark brown; hazel, honey or green less common',
-      faces: 'wide variety of face shapes and features; no single "Saudi face"',
+      skin: 'fair, light and light-medium through olive, wheat and medium-tan to golden, bronze, medium-deep and deep brown; warm, neutral, cool or olive undertones',
+      hair: 'naturally black, blue-black or dark brown, straight to curly or coily; grey can appear at any adult age; any dyed or toned colour as styling',
+      eyes: 'mostly dark or warm brown; honey and hazel common; green less common; blue or grey uncommon but possible (light eyes are often tinted lenses)',
+      faces: 'wide variety of face shapes and features; no single "Saudi face"; fair skin is not "European-looking"',
     },
-    skin: ['fair', 'medium', 'deep'], hair: ['black', 'brown', 'grey'], eyes: ['dark', 'hazel', 'green'],
-    uncommon: { hair: ['blonde', 'red'], eyes: ['blue', 'grey'], words: ['porcelain', 'alabaster', 'rosy-pale', 'freckled pale', 'pinkish pale'] },
+    skin: ['fair', 'medium', 'deep'], hair: ['black', 'brown', 'grey'], eyes: ['dark', 'hazel', 'green', 'blue', 'grey'],
+    uncommon: { hair: ['blonde', 'red'], eyes: ['blue', 'grey'], words: [] },
     phrase: (g, c) => `${c ? `${c} ` : 'Saudi Arabian '}${g} with Khaleeji Arab features`,
-    // Coherent combinations the Director can pick from when nobody described the person (rotated by request).
+    // Fill combinations when the profile is approved and nothing else described the person: one per skin band.
     samples: [
-      { skin: 'warm olive-tan skin', hair: 'black hair', eyes: 'dark brown eyes' },
-      { skin: 'light wheat-toned skin with a warm undertone', hair: 'dark brown hair', eyes: 'dark brown eyes' },
-      { skin: 'deep bronze-brown skin', hair: 'black hair', eyes: 'dark brown eyes' },
-      { skin: 'warm golden-tan skin', hair: 'black hair', eyes: 'honey-hazel eyes' },
-      { skin: 'medium olive skin', hair: 'black hair', eyes: 'dark brown eyes' },
+      { skin: 'light skin with a warm undertone', hair: 'black hair', eyes: 'dark brown eyes' },
+      { skin: 'olive skin with an olive undertone', hair: 'dark brown hair', eyes: 'honey-brown eyes' },
+      { skin: 'warm wheat-toned skin', hair: 'black hair', eyes: 'warm brown eyes' },
+      { skin: 'warm bronze skin', hair: 'blue-black hair', eyes: 'dark brown eyes' },
+      { skin: 'deep brown skin with a warm undertone', hair: 'black hair', eyes: 'dark brown eyes' },
     ],
   },
   levant: {
     key: 'levant', label: 'Levantine (Jordan, Palestine, Lebanon, Syria)', ar: 'شامي / أردني',
     match: /\b(jordan|jordanian|amman|lebanese|lebanon|beirut|syrian|syria|damascus|palestinian|palestine|levant|levantine)\b|أردني|اردني|أردنية|اردنية|لبناني|لبنانية|سوري|سورية|فلسطيني|فلسطينية|شامي|شامية/i,
     range: {
-      skin: 'from fair through olive to light tan',
-      hair: 'black, dark brown or light brown, sometimes dark blonde; straight to curly',
-      eyes: 'dark brown most often; hazel, green and some blue',
-      faces: 'wide variety of features; no single "Levantine face"',
+      skin: 'fair, light olive, olive and light tan through dark olive, medium-deep brown and deep brown; warm, neutral, cool or olive undertones',
+      hair: 'naturally black, dark brown or light brown, sometimes dark blonde, straight to curly; red uncommon but possible; any dyed colour as styling',
+      eyes: 'dark brown most often; hazel and green; blue uncommon but possible',
+      faces: 'wide variety of features; no single "Levantine face"; darker-skinned Jordanians, Palestinians, Syrians and Lebanese are fully in range',
     },
-    skin: ['fair', 'medium'], hair: ['black', 'brown', 'blonde', 'grey'], eyes: ['dark', 'hazel', 'green', 'blue'],
-    uncommon: { hair: ['red'], eyes: [], words: ['porcelain', 'alabaster'] },
+    skin: ['fair', 'medium', 'deep'], hair: ['black', 'brown', 'blonde', 'grey'], eyes: ['dark', 'hazel', 'green', 'blue'],
+    uncommon: { hair: ['red'], eyes: ['blue'], words: [] },
     phrase: (g, c) => `${c ? `${c} ` : 'Levantine Arab '}${g} with Levantine Arab features`,
     samples: [
       { skin: 'fair skin with a warm undertone', hair: 'dark brown hair', eyes: 'hazel eyes' },
-      { skin: 'light olive skin', hair: 'black hair', eyes: 'dark brown eyes' },
-      { skin: 'fair skin', hair: 'light brown hair', eyes: 'green eyes' },
-      { skin: 'warm olive skin', hair: 'dark brown hair', eyes: 'dark brown eyes' },
+      { skin: 'light-medium skin with an olive undertone', hair: 'black hair', eyes: 'dark brown eyes' },
+      { skin: 'medium-tan skin', hair: 'light brown hair', eyes: 'green eyes' },
+      { skin: 'dark olive skin', hair: 'black curly hair', eyes: 'dark brown eyes' },
+      { skin: 'medium-deep brown skin with a warm undertone', hair: 'black wavy hair', eyes: 'dark brown eyes' },
     ],
   },
 };
@@ -123,11 +125,11 @@ const COUNTRY = [
   [/\b(syrian|syria|damascus)\b|سوري|سورية/i, 'Syrian'], [/\b(palestinian|palestine)\b|فلسطيني|فلسطينية/i, 'Palestinian'],
 ];
 
-// Names of other origins: in a prompt for a Gulf or Levantine person they pull the model to another default face.
+// Names of other origins. Only flagged when the Director itself used them to describe the person's appearance
+// (see validator.js originUse): never the owner's words, never context such as architecture, clothing or places.
 export const ORIGIN_DRIFT = /\b(nordic|scandinavian|slavic|russian|ukrainian|eastern european|european|caucasian|anglo|celtic|irish|swedish|german|k-beauty|korean|japanese|chinese|east asian|latina|latino|brazilian)\b/gi;
-// Wording that pulls many models toward one pale "default beauty" face. A warning, not a failure, unless it also
-// contradicts a Critical trait.
-export const STYLE_DRIFT = /\b(porcelain(?: doll)?|doll-like|ethereal elf(?:in)?|elven|fairy-like|snow white|alabaster skin|nordic beauty|scandinavian beauty|supermodel from (?:europe|russia))\b/gi;
+// Wording that pulls many models toward one pale "default beauty" face. A note only: fair skin itself is never flagged.
+export const STYLE_DRIFT = /\b(porcelain doll|doll-like|ethereal elf(?:in)?|elven|fairy-like|snow white|nordic beauty|scandinavian beauty|supermodel from (?:europe|russia))\b/gi;
 
 // ---- Parsing ------------------------------------------------------------------------------------------------------
 const norm = (t) => String(t || '').toLowerCase().replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660));
@@ -224,6 +226,14 @@ function ownerPhrase(request, attr, list) {
   return list.map((x) => CLASS_EN[attr][x.cls]).filter(Boolean).join(', ');
 }
 
+// Owner appearance phrases that no other attribute captures: features, face, "-looking", "looks like".
+const EXPLICIT_RE = /\b(features?|face|faced|[a-z]+-looking|looks? like|resembl\w*|bone structure|cheekbones|jaw(?:line)?)\b/i;
+const COVERED_RE = /\b(skin|complexion|hair|eyes?|body|figure|build|frame|years?|year-old)\b/i;
+export function ownerAppearancePhrases(request) {
+  return String(request || '').split(/[,.;\n]|\band\b/i).map((x) => x.trim().replace(/^(?:with|has|having|who has|she has|he has)\s+/i, ''))
+    .filter((x) => x && x.length <= 80 && EXPLICIT_RE.test(x) && !COVERED_RE.test(x)).slice(0, 4);
+}
+
 // ---- Contract ---------------------------------------------------------------------------------------------------
 const ATTR_LABEL = { gender: 'Gender', age: 'Age', origin: 'Origin look', skin: 'Skin tone', hair: 'Hair colour', texture: 'Hair texture', eyes: 'Eye colour', body: 'Body type', count: 'Number of people', setting: 'Setting', outfit: 'Main outfit', framing: 'Framing', explicit: 'Your exact words' };
 export const attrLabel = (a) => ATTR_LABEL[a] || a;
@@ -263,7 +273,8 @@ export function buildContract(request, spec = {}, opts = {}) {
       const rule = rules.find((r) => r.attribute === attr);
       // A Director/look trait outside the regional range is not accepted silently: it is dropped here (and flagged by
       // the validator) so the range fill below picks a coherent one instead. Owner words are always kept.
-      const fromSpec = specDesc[attr].filter((x) => !(profileOn && region.uncommon[attr]?.includes(x.cls)) && !(profileOn && attr === 'skin' && region.uncommon.words.includes(x.word)));
+      // Uncommon-but-possible traits the Director chose are kept (the validator shows a note, never a removal).
+      const fromSpec = specDesc[attr];
       const ruleList = rule && rule.value ? traitsIn(`${rule.value} ${attr === 'eyes' ? 'eyes' : attr === 'skin' ? 'skin' : 'hair'}`, attr) : [];
       const pick = own.length ? { list: own, source: 'owner' } : rule && rule.value ? { list: ruleList.length ? ruleList : fromSpec, source: 'rule', rule } : fromSpec.length ? { list: fromSpec, source: 'director' } : null;
       if (!pick || !pick.list.length) continue;
@@ -280,7 +291,7 @@ export function buildContract(request, spec = {}, opts = {}) {
       const missing = ['skin', 'hair', 'eyes'].filter((a) => !items.some((i) => i.attribute === a));
       if (missing.length) {
         const sample = region.samples[hash(`${request}|${opts.seed || ''}`) % region.samples.length];
-        const greyed = (age || 0) >= 45 ? { ...sample, hair: sample.hair.replace(/^(\w[\w -]*) hair$/, '$1 hair with grey streaks') } : sample;
+        const greyed = sample; // grey hair has no fixed starting age (it comes from the diversity library or the owner)
         for (const attr of missing) {
           const list = traitsIn(greyed[attr], attr);
           if (list.length) add({ attribute: attr, severity: 'critical', expected: { classes: list.map((x) => x.cls), words: list.map((x) => x.word), text: greyed[attr] }, source: 'profile', locked: false });
@@ -299,6 +310,10 @@ export function buildContract(request, spec = {}, opts = {}) {
   }
   const count = countOf(request);
   if (count) add({ attribute: 'count', severity: 'critical', expected: { value: count }, source: 'owner', locked: true });
+  // Any other appearance wording the owner wrote ("European-looking features", "a face like a model") is kept word
+  // for word, stated in the prompt's opening, and protected from every automatic fix.
+  const explicit = ownerAppearancePhrases(request);
+  if (explicit.length && (subjects.length || gender)) add({ attribute: 'explicit', severity: 'critical', expected: { text: explicit.join(', '), phrases: explicit }, source: 'owner', locked: true });
   // Important: the scene itself.
   if (spec.environment?.location) add({ attribute: 'setting', severity: 'important', expected: { text: spec.environment.location }, source: 'director' });
   if (s0.styling?.wardrobe) add({ attribute: 'outfit', severity: 'important', expected: { text: s0.styling.wardrobe }, source: 'director' });

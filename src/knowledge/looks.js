@@ -1,3 +1,5 @@
+import { choosePerson } from './diversity.js';
+
 // Look and body choices offered to the owner when a character's appearance is not described.
 // These are owner-selectable options covering a wide range (skin depth, hair, features, makeup style), never a rule
 // that a nationality has one face: the owner picks, and the picked text becomes the character's locked identity.
@@ -34,14 +36,14 @@ export const optionLabel = (o) => `${o.label} · ${o.ar}`;
 export const REGION_RE = /\b(saudi|gulf|khaleeji|khaleegi|emirati|kuwaiti|qatari|bahraini|omani|riyadh|jeddah|dubai)\b|سعودي|سعودية|سعوديه|خليجي|خليجية|خليجيه|اماراتي|إماراتي|كويتي|قطري|بحريني|عماني|نجدية|حجازية/i;
 export const FEMALE_RE = /\b(woman|women|girl|girls|lady|she|her|female|bride|wife)\b|بنت|بنات|فتاة|فتيات|امرأة|امراة|مرأة|سيدة|صبية|عروس|زوجة/i;
 export const BEAUTY_RE = /\b(beautiful|pretty|gorgeous|attractive|stunning|hot|sexy|cute|glamorous|elegant)\b|جميلة|جميله|حلوة|حلوه|حلوى|فاتنة|مثيرة|جذابة|كيوت|أنيقة|انيقة|فخمة/i;
-const HIJAB_RE = /hijab|shayla|niqab|veil|headscarf|محجبة|حجاب|شيلة|نقاب/i;
-// Default Gulf look first (built from the style reference the owner sent on 2026-12-17: describes an aesthetic,
-// not a specific person); the other Gulf looks stay one tap away in the look picker.
-const GULF_DEFAULT = 'gulf_signature';
+export const HIJAB_RE = /hijab|shayla|niqab|veil|headscarf|محجبة|حجاب|شيلة|نقاب/i;
+// Gulf signature glam (built from the style reference the owner sent on 2026-12-17) is listed first in the look
+// picker. Since 2026-12-18 it is no longer an automatic default: without a picked look the Director varies the look
+// with the diversity library (diversity.js).
 
 LOOKS.push({ key: 'gulf_soft', label: 'Gulf soft glam', ar: 'خليجي ناعم', text: 'soft oval face with full cheeks, warm honey-tan skin with a luminous glow, large dark doe eyes with soft brown kohl and fluffy lashes, thick softly arched dark brows, small refined nose, full lips in a rosy-nude gloss, very long silky black hair with soft waves, Gulf-style soft glam makeup with gentle contour and highlight' });
 
-LOOKS.unshift({ key: 'gulf_signature', label: 'Gulf signature glam', ar: 'جمال خليجي (الافتراضي)', text: 'soft oval face with full youthful cheeks and defined cheekbones, warm golden-tan glowing skin, striking light hazel-green eyes with sharp black winged eyeliner and long full lashes, thick dark sculpted brows with a soft straight arch, small refined nose, full plump glossy rosy-nude lips, a tiny beauty mark on the cheek, jet-black hair in a loose low updo with soft face-framing strands, glowing Gulf-style glam makeup with warm bronze eyeshadow, soft contour and luminous highlight, delicate thin gold necklace' });
+LOOKS.unshift({ key: 'gulf_signature', label: 'Gulf signature glam', ar: 'جمال خليجي', text: 'soft oval face with full youthful cheeks and defined cheekbones, warm golden-tan glowing skin, striking light hazel-green eyes with sharp black winged eyeliner and long full lashes, thick dark sculpted brows with a soft straight arch, small refined nose, full plump glossy rosy-nude lips, a tiny beauty mark on the cheek, jet-black hair in a loose low updo with soft face-framing strands, glowing Gulf-style glam makeup with warm bronze eyeshadow, soft contour and luminous highlight, delicate thin gold necklace' });
 
 // Age the owner wrote ("23", "٢٣", "بعمر ال ٢٣", "23-year-old"). Under 21 becomes 21: everyone is an adult.
 export function ageFrom(text) {
@@ -78,7 +80,7 @@ const ageWords = (t) => { const a = ageFrom(t); return a ? `${a}-year-old` : 'yo
 const hash = (t) => { let x = 2166136261; for (const c of String(t)) { x ^= c.charCodeAt(0); x = Math.imul(x, 16777619); } return x >>> 0; };
 
 // What the request implies about the main woman's look. Returns null when nothing applies.
-export function impliedLook(text, seed = '') {
+export function impliedLook(text, seed = '', opts = {}) {
   const t = String(text || '');
   if (!FEMALE_RE.test(t)) return null;
   const region = REGION_RE.test(t), beauty = BEAUTY_RE.test(t);
@@ -86,9 +88,10 @@ export function impliedLook(text, seed = '') {
   const n = ageFrom(t);
   const age = n ? `${n}-year-old` : 'young adult in her early twenties';
   if (region) {
-    const look = lookByKey(HIJAB_RE.test(t) ? 'hijabi_modern' : GULF_DEFAULT);
-    const glam = /kohl|liner/.test(look.text) ? '' : ', finished with Gulf-style glam: kohl-lined eyes, long lashes, sculpted brows and delicate gold jewelry';
-    return { look, age, text: `strikingly beautiful ${n ? `${n}-year-old` : 'young'} ${regionPhrase(t)}, youthful fresh face, ${look.text}${glam}`, why: `You asked for a ${beauty ? 'beautiful ' : ''}${/saudi|سعودي/i.test(t) ? 'Saudi' : 'Gulf'} woman${n ? ` aged ${n}` : ''}: the Director chose the "${look.label} · ${look.ar}" look. Change it any time with Change look.` };
+    if (opts.describeOnly) return { look: null, age, region: true };
+    const p = choosePerson({ gender: 'woman', age: n, covered: HIJAB_RE.test(t) });
+    return { look: null, age, region: true, person: p, text: `${beauty ? 'strikingly beautiful ' : ''}${n ? `${n}-year-old` : 'young'} ${regionPhrase(t)}, ${p.text}${p.makeup ? `, ${p.makeup}` : ''}`,
+      why: `You asked for a ${beauty ? 'beautiful ' : ''}${/saudi|سعودي/i.test(t) ? 'Saudi' : 'Gulf'} woman${n ? ` aged ${n}` : ''} without describing her: the Director chose a varied look${p.seed ? ` (starting idea: ${p.seed})` : ''}. Change it any time with Change look.` };
   }
   return { look: null, age, prefix: `strikingly beautiful ${n ? `${n}-year-old` : 'young'} woman, youthful fresh face, `, why: 'You asked for a beautiful woman: flattering beauty styling and light.' };
 }

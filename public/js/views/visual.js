@@ -11,7 +11,7 @@ const itemValue = (it) => { const e = it.expected || {}; return e.text || (e.wor
 // The research report's identity part. ctx: { request, pid, getModel, promptBox (textarea), spec }.
 // Returns { el, isBlocked } so the caller can keep Generate disabled until the check passes or the owner overrides.
 export function visualPanel(r, ctx) {
-  let current = r.visual;
+  let current = { ...r.visual, allow_terms: r.visual.validation?.allow_terms || [] };
   let override = false;
   const box = h('div', { class: 'card', style: { background: 'var(--bg2)', padding: '10px' } });
   const draw = (v, extra = null) => {
@@ -21,16 +21,20 @@ export function visualPanel(r, ctx) {
     const crit = val.checks.filter((c) => c.severity === 'critical');
     const warn = val.checks.filter((c) => c.severity === 'warning');
     const info = val.checks.filter((c) => c.severity === 'info');
+    const notes = val.checks.filter((c) => c.severity === 'note');
     const ov = h('label', { class: 'row tiny', style: { gap: '6px', marginTop: '6px' } }, h('input', { type: 'checkbox', checked: override, onchange: (e) => { override = e.target.checked; } }), 'Generate anyway (I accept the risk)');
     box.replaceChildren(
       h('div', { class: 'row between' }, h('b', {}, 'Must-haves and pre-generation check'), chip(sl, sk)),
       h('div', { class: 'tiny muted' }, 'Free check of the final prompt. Must-haves are identity-level: a miss is a major mismatch. Minor differences (light, styling, composition) are allowed.'),
       h('div', { class: 'list', style: { marginTop: '6px' } }, current.contract.items.map((it) => h('div', { class: 'lrow' },
         h('div', { class: 'main' }, h('div', { class: 't small' }, `${it.label}: ${itemValue(it)}`), h('div', { class: 's' }, SRC[it.source] || it.source)), sevChip(it.severity)))),
-      val.fixes?.length ? h('details', {}, h('summary', { class: 'tiny' }, `Fixed before you saw it (${val.fixes.length})`), h('div', { class: 'tiny muted' }, val.fixes.map((f) => h('div', {}, `Removed ${f.removed.map((x) => `"${x}"`).join(', ')}`))),
+      val.fixes?.length ? h('details', {}, h('summary', { class: 'tiny' }, `Fixed before you saw it (${val.fixes.length})`), h('div', { class: 'tiny muted' }, val.fixes.map((f) => h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } },
+        h('span', {}, `Removed ${f.removed.map((x) => `"${x}"`).join(', ')}`), f.restorable && !(current.allow_terms || []).includes(f.term) ? putBack(f) : null))),
         val.before?.critical ? h('div', { class: 'tiny faint' }, `${val.before.critical} must-have problem(s) were found in the Director's first draft and fixed.`) : null) : null,
       crit.length ? h('div', { class: 'stack-sm', style: { marginTop: '6px' } }, crit.map((c) => h('div', { class: 'tiny', style: { color: 'var(--err)' } }, `✕ ${c.message}`))) : null,
       warn.length ? h('div', { class: 'stack-sm', style: { marginTop: '4px' } }, warn.map((c) => h('div', { class: 'tiny', style: { color: 'var(--warn)' } }, `! ${c.message}`))) : null,
+      notes.length ? h('div', { class: 'tiny', style: { marginTop: '4px' } }, notes.map((c) => h('div', {}, `ⓘ ${c.message}`))) : null,
+      val.fix_skipped ? h('div', { class: 'tiny', style: { marginTop: '4px', color: 'var(--warn)' } }, `! ${val.fix_skipped.message}`) : null,
       info.length ? h('div', { class: 'tiny faint', style: { marginTop: '4px' } }, info.map((c) => h('div', {}, c.message))) : null,
       current.rules_applied?.length ? h('div', { class: 'tiny', style: { marginTop: '6px' } }, h('b', {}, 'Your corrections used: '), current.rules_applied.map((x) => h('div', {}, `${x.label}: ${x.value || `avoid ${x.avoid.join(', ')}`} · ${x.why}`))) : null,
       current.rules_skipped?.length ? h('div', { class: 'tiny faint' }, current.rules_skipped.map((x) => h('div', {}, `Not used (${x.attribute}): ${x.why}`))) : null,
@@ -41,11 +45,25 @@ export function visualPanel(r, ctx) {
   };
   const checkBtn = h('button', { class: 'btn sm' }, 'Check my edits');
   checkBtn.onclick = () => guard(checkBtn, async () => {
-    const x = await api('POST', '/api/intelligence/validate', { request: ctx.request(), spec: ctx.spec(), model_id: ctx.getModel(), prompt: ctx.promptBox.value, project_id: ctx.pid, contract: current.contract });
+    const x = await api('POST', '/api/intelligence/validate', { request: ctx.request(), spec: ctx.spec(), model_id: ctx.getModel(), prompt: ctx.promptBox.value, project_id: ctx.pid, contract: current.contract, allow_terms: current.allow_terms || [] });
     draw({ validation: { ...x.validation, fixes: [] } });
     toast(x.validation.status === 'pass' ? 'Your edited prompt keeps every must-have' : 'Your edit broke a must-have: see the red lines', x.validation.status === 'pass' ? 'ok' : '');
   });
   // Targeted repair: the owner says which must-have came out wrong; only that wording changes.
+  // One tap undoes an automatic removal: the phrase goes back into the prompt and is allowed from then on.
+  const putBack = (f) => {
+    const b = h('button', { type: 'button', class: 'btn sm' }, 'Put back');
+    b.onclick = () => guard(b, async () => {
+      const allow = [...new Set([...(current.allow_terms || []), f.term])];
+      ctx.promptBox.value = `${ctx.promptBox.value.replace(/[\s.]*$/, '')}, ${f.removed.join(', ')}.`;
+      const x = await api('POST', '/api/intelligence/validate', { request: ctx.request(), spec: ctx.spec(), model_id: ctx.getModel(), prompt: ctx.promptBox.value, project_id: ctx.pid, contract: current.contract, allow_terms: allow });
+      current.allow_terms = allow;
+      ctx.onAllowTerms?.(allow);
+      draw({ validation: { ...x.validation, fixes: (current.validation.fixes || []).filter((y) => y !== f) } });
+      toast(`Put back "${f.removed.join(', ')}". It won't be removed again for this prompt.`, 'ok');
+    });
+    return b;
+  };
   const repairBtn = h('button', { class: 'btn sm' }, 'Fix a must-have that came out wrong');
   repairBtn.onclick = () => {
     const attrs = current.contract.items.filter((i) => i.severity === 'critical').map((i) => i.attribute);
@@ -139,11 +157,11 @@ async function correctionsCard(reload) {
 async function profilesCard(reload) {
   const { profiles } = await api('GET', '/api/visual/profiles');
   return h('div', { class: 'card' }, h('h2', {}, 'Regional range profiles'),
-    h('p', { class: 'small muted' }, 'Broad ranges, not one face. Once you approve one, it is used to pick a coherent look when nobody described the person, and to notice when a prompt drifts outside the range. Until you approve it, it does nothing: the origin you name is still required, but no traits come from the profile.'),
+    h('p', { class: 'small muted' }, 'Broad ranges that guide, never classify: not one face, and never a rule about who someone is. Your words always win, and uncommon traits are only notes. Once you approve one, it fills traits nobody described and notices when the Director drifts outside the range. Until you approve it, it does nothing: the origin you name is still required, and the Director still varies faces with the diversity library (five equal skin groups, chosen for creative variety, not as a picture of the real population).'),
     profiles.map((p) => h('div', { class: 'card', style: { background: 'var(--bg2)', marginTop: '8px' } },
       h('div', { class: 'row between' }, h('b', {}, `${p.label} · ${p.ar}`), p.reviewed ? chip('Approved: in use', 'ok') : chip('Not approved: not used', 'warn')),
       h('div', { class: 'tiny' }, Object.entries(p.range).map(([k, v]) => h('div', {}, `${k}: ${v}`))),
-      h('div', { class: 'tiny faint' }, `Flagged unless you ask for it: hair ${p.uncommon.hair.join(', ') || 'none'}; eyes ${p.uncommon.eyes.join(', ') || 'none'}; words ${p.uncommon.words.join(', ')}`),
+      h('div', { class: 'tiny faint' }, `Uncommon but possible (shown as a note when the Director adds it, never removed, never flagged when you ask for it): ${[p.uncommon.hair.length ? `hair ${p.uncommon.hair.join(', ')}` : '', p.uncommon.eyes.length ? `eyes ${p.uncommon.eyes.join(', ')}` : '', p.uncommon.words.length ? p.uncommon.words.join(', ') : ''].filter(Boolean).join('; ') || 'none'}`),
       h('details', {}, h('summary', { class: 'tiny' }, `Looks the Director can pick (${p.samples.length})`), h('div', { class: 'tiny muted' }, p.samples.map((s) => h('div', {}, `${s.skin}, ${s.hair}, ${s.eyes}`)))),
       h('button', { class: 'btn sm', style: { marginTop: '6px' }, onclick: (e) => guard(e.currentTarget, async () => { await api('POST', `/api/visual/profiles/${p.key}/review`, { reviewed: !p.reviewed }); reload(); }) }, p.reviewed ? 'Withdraw approval' : 'Approve and use'))));
 }

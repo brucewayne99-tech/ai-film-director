@@ -90,7 +90,13 @@ check('visual compile: unapproved profile adds nothing (owner skin kept, porcela
 await j('POST', '/api/visual/profiles/gulf/review', { reviewed: true });
 const vc = await j('POST', '/api/intelligence/compile', { spec: vspec, model_id: 'aliyun/qwen-image-3-0', request: vreq });
 await j('POST', '/api/visual/profiles/gulf/review', { reviewed: false });
-check('visual compile (Gulf approved): anchor first and drift fixed', vc.status === 200 && /^Main subject: a 35-year-old Saudi Arabian woman/.test(vc.data.compiled?.prompt || '') && !/porcelain|ice-blue/.test(vc.data.compiled.prompt), vc.data.visual?.validation?.status);
+check('visual compile (Gulf approved): anchor first, owner skin wins, uncommon ice-blue eyes kept as a note', vc.status === 200 && /^Main subject: a 35-year-old Saudi Arabian woman/.test(vc.data.compiled?.prompt || '') && !/porcelain/.test(vc.data.compiled.prompt) && /ice-blue/.test(vc.data.compiled.prompt) && vc.data.visual.validation.checks.some((c) => c.severity === 'note'), vc.data.visual?.validation?.status);
+// Diversity library on real D1: two short requests in one project get different faces and are not blocked.
+await j('PUT', '/api/modes', { project_id: pid, kind: 'image', mode: 'director' });
+const dv = [];
+for (let i = 0; i < 2; i++) dv.push(await j('POST', '/api/intelligence/compose', { project_id: pid, kind: 'image', model_id: 'aliyun/qwen-image-3-0', request: 'a beautiful Saudi woman', mode: 'complete', offline: true }));
+check('diversity: short request filled in, not blocked, no repeat face', dv.every((x) => x.status === 200 && x.data.visual.validation.status !== 'blocked' && x.data.spec.subjects[0].identity.skin) && dv[0].data.spec.subjects[0].identity.skin !== dv[1].data.spec.subjects[0].identity.skin, dv.map((x) => x.status));
+await j('PUT', '/api/modes', { project_id: pid, kind: 'image', mode: 'manual' });
 const vv = await j('POST', '/api/intelligence/validate', { request: vreq, spec: vspec, model_id: 'aliyun/qwen-image-3-0', prompt: 'A pale blonde woman.' });
 check('visual validate blocks a prompt that drops the must-haves', vv.data.validation?.status === 'blocked');
 const rule = await j('POST', '/api/corrections', { gender: 'woman', region: 'gulf', age_band: 'adult', attribute: 'eyes', model_id: 'aliyun/qwen-image-3-0', value: 'dark brown eyes' });
