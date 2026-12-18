@@ -2,5 +2,12 @@
   "name": "ai-film-director",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node --test" }
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "test": "node --test --no-warnings test/*.test.js",
+    "dev": "node --no-warnings scripts/dev-server.mjs",
+    "smoke": "node scripts/smoke-local.mjs"
+  }
 }

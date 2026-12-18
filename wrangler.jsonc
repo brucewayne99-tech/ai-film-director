@@ -3,5 +3,14 @@
   "name": "ai-film-director",
   "main": "src/worker.js",
   "compatibility_date": "2026-06-01",
-  "assets": { "directory": "./public" }
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  "d1_databases": [{ "binding": "DB", "database_name": "ai-film-director", "database_id": "f2d6eda6-3a03-46b6-8805-dbdc9e8eb721" }],
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "ai-film-director-media" }],
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "observability": { "enabled": true },
+  // Worker Previews (the studio-v2 preview URL) do not inherit top-level bindings.
+  "previews": {
+    "d1_databases": [{ "binding": "DB", "database_name": "ai-film-director", "database_id": "f2d6eda6-3a03-46b6-8805-dbdc9e8eb721" }],
+    "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "ai-film-director-media" }]
+  }
 }
