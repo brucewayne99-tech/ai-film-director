@@ -21,6 +21,11 @@ import { analyzeScene, directPhotography, isLocked } from './photo.js';
 import { impliedLook, regionalize } from './looks.js';
 import { detectMode, planQuestions, applyAnswers, ownerBlock, rememberable, creativeSummary, publicAnalysis, parseReply } from './questions.js';
 import { savePreference } from './feedback.js';
+import { buildContract } from './contract.js';
+import { directVisual, repair as repairVisual } from './visual.js';
+import { matchRules, markApplied, contextTags } from './corrections.js';
+import { validate } from './validator.js';
+import { styleKey } from './phrasebook.js';
 
 const CONTRACT = (experts) => `## Your job now
 Turn the owner's request into a structured creative specification. Use the retrieved Studio knowledge where it fits, respect the owner's preferences, keep every requirement the owner stated, and use the owner's description or the identity references for faces. All people are adults (21+).
@@ -68,9 +73,9 @@ export async function brief(env, db, body) {
   return { ...plan, answers };
 }
 
-async function director(env, db, projectId, kind, chosen) {
+async function director(env, db, projectId, kind, chosen, { force = false } = {}) {
   const modes = await getModes(db, projectId);
-  if (modes[kind] !== 'director') throw bad(`${kind === 'image' ? 'Image' : 'Video'} Studio is in Manual mode: prompts go to the model unchanged and no Director or compiler runs. Switch to AI Director mode first.`, 409);
+  if (modes[kind] !== 'director' && !force) throw bad(`${kind === 'image' ? 'Image' : 'Video'} Studio is in Manual mode: prompts go to the model unchanged and no Director or compiler runs. Switch to AI Director mode first.`, 409);
   const bundle = projectId ? await loadProject(db, projectId) : null;
   const d = await getDirector(db, chosen || modes.directors[kind] || bundle?.project.director_model);
   const cfg = await effectiveConfig(db, projectId, d.model_id);
@@ -103,7 +108,7 @@ export async function compose(env, db, body, opts = {}) {
     spec.references = normalizeSpec({ references: userRefs }, { kind }).spec.references;
     explanation = 'Draft built without the Director from your words and Studio defaults.';
   } else {
-    const { d, cfg, bundle } = await director(env, db, projectId, kind, str(body.director_model, 200));
+    const { d, cfg, bundle } = await director(env, db, projectId, kind, str(body.director_model, 200), { force: Boolean(opts.force) });
     directorId = d.model_id;
     const project = bundle?.project;
     const context = [
@@ -156,14 +161,21 @@ export async function compose(env, db, body, opts = {}) {
     remembered.push(await savePreference(db, { scope: projectId ? 'project' : 'global', project_id: projectId, category: 'style', text: r.text }).catch(() => null));
   }
   const lint = lintSpec(spec, experts, { sequence: Boolean(body.sequence) });
-  const compiled = compileSpec(spec, model, { seconds: Number(body.seconds) || undefined, aspect: str(body.aspect, 12), resolution: str(body.resolution, 20) || undefined });
+  const compileOpts = { seconds: Number(body.seconds) || undefined, aspect: str(body.aspect, 12), resolution: str(body.resolution, 20) || undefined };
+  // Visual Director (images): contract of must-haves → matching scoped corrections → identity-anchored prompt →
+  // pre-generation validation with automatic fixes. Free; no model call. body.visual === false keeps the old path.
+  let compiled, visual = null;
+  if (kind === 'image' && body.visual !== false) {
+    const v = await visualFor(db, { request, spec, model, projectId, compileOpts });
+    spec = v.spec; compiled = v.compiled; visual = v.visual;
+  } else compiled = compileSpec(spec, model, compileOpts);
   const id = uid('spec_');
-  await run(db, `INSERT INTO creative_specs (id, project_id, kind, request, spec, model_id, compiled, retrieval, experts, director_model, parent_id, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`, id, projectId, kind, request, JSON.stringify(spec), model.id, JSON.stringify(compiled),
+  await run(db, `INSERT INTO creative_specs (id, project_id, kind, request, spec, model_id, compiled, retrieval, experts, director_model, parent_id, created_at, visual)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`, id, projectId, kind, request, JSON.stringify(spec), model.id, JSON.stringify(compiled),
   JSON.stringify({ domains: retrieval.domains, entries: retrieval.entries.map((e) => e.id), refs: refs.map((r) => r.id), preferences: preferences.map((p) => p.id) }),
-  JSON.stringify(experts), directorId, now());
+  JSON.stringify(experts), directorId, now(), visual ? JSON.stringify(storedVisual(visual)) : null);
   return {
-    id, spec, compiled, explanation, notes, lint, experts, director: directorId,
+    id, spec, compiled, explanation, notes, lint, experts, director: directorId, visual,
     mode, analysis: publicAnalysis(analysis), summary, owner: applied.owner, delegated: applied.delegated,
     photography: { category: dp.category, lighting: dp.lighting, decisions: dp.decisions },
     remembered: remembered.filter(Boolean).map((p) => p.id),
@@ -171,12 +183,67 @@ export async function compose(env, db, body, opts = {}) {
   };
 }
 
-// Recompile a stored or edited spec for another model (no Director call).
-export function recompile(spec, modelId, opts = {}) {
+// Visual Director step shared by compose, recompile, revise and the benchmark.
+export async function visualFor(db, { request, spec, model, projectId = null, compileOpts = {}, variants = {}, qwenOptions = null }) {
+  const pre = buildContract(request, spec, { noProfileFill: true });
+  const ownerAttrs = pre.items.filter((i) => i.source === 'owner').map((i) => i.attribute);
+  const { rules, skipped } = db ? await matchRules(db, { gender: pre.gender, region: pre.region, age_band: pre.age ? (pre.age < 30 ? 'young' : pre.age < 45 ? 'adult' : 'mature') : '', model_id: model.id, context: contextTags(spec), project_id: projectId, ownerAttrs }) : { rules: [], skipped: [] };
+  const v = directVisual(request, spec, model, { rules, variants, qwenOptions, seed: request, compileOpts });
+  if (db && rules.length) await markApplied(db, rules.map((r) => r.id)).catch(() => {});
+  return {
+    spec: v.spec, compiled: v.compiled,
+    visual: {
+      contract: v.contract, validation: v.validation, variants,
+      rules_applied: rules.map((r) => ({ id: r.id, attribute: r.attribute, label: r.attribute_label, value: r.value, avoid: r.avoid, category: r.category_label, model: r.model_id, why: r.why })),
+      rules_skipped: skipped.map((r) => ({ id: r.id, attribute: r.attribute, why: r.why })),
+      phrasebook: v.compiled.phrasebook, anchor_items: v.compiled.anchor?.items || [],
+    },
+  };
+}
+export const storedVisual = (v) => ({ contract: v.contract, status: v.validation.status, critical: v.validation.critical, rules: v.rules_applied.map((r) => r.id), anchor_items: v.anchor_items, variants: v.variants || {} });
+
+// Recompile a stored or edited spec for another model (no Director call). With the owner's request, the Visual
+// Director contract and validation run too.
+export async function recompile(spec, modelId, opts = {}, { db = null, request = '', projectId = null } = {}) {
   const model = getModel(modelId);
   if (!model || model.status === 'listed') throw bad('Choose an integrated generation model');
   const n = normalizeSpec(spec, { kind: spec.kind || (model.tasks.some((t) => t.includes('video')) ? 'video' : 'image') });
+  n.spec.locks = spec.locks || n.spec.locks;
+  if (request && n.spec.kind !== 'video') {
+    const v = await visualFor(db, { request, spec: n.spec, model, projectId, compileOpts: opts });
+    return { spec: v.spec, notes: n.notes, compiled: v.compiled, visual: v.visual };
+  }
   return { spec: n.spec, notes: n.notes, compiled: compileSpec(n.spec, model, opts) };
+}
+
+// Validate a prompt the owner edited by hand, against the same contract (and corrections) as the Director's prompt.
+export async function validateEdited(db, body) {
+  const model = getModel(str(body.model_id, 200));
+  if (!model) throw bad('Choose a model');
+  const request = str(body.request, 8000);
+  const spec = body.spec && typeof body.spec === 'object' ? body.spec : {};
+  const pre = buildContract(request, spec, { noProfileFill: true });
+  const ownerAttrs = pre.items.filter((i) => i.source === 'owner').map((i) => i.attribute);
+  const { rules } = await matchRules(db, { gender: pre.gender, region: pre.region, age_band: pre.age ? (pre.age < 30 ? 'young' : pre.age < 45 ? 'adult' : 'mature') : '', model_id: model.id, context: contextTags(spec), project_id: str(body.project_id, 40) || null, ownerAttrs });
+  const contract = body.contract && typeof body.contract === 'object' ? body.contract : buildContract(request, spec, { rules, seed: request });
+  const compiled = { prompt: str(body.prompt, 12000), negative: str(body.negative, 2000), model_id: model.id, playbook: model.playbookKey, subject_texts: [] };
+  return { validation: validate({ contract, compiled, spec, rules, request }), contract, model_style: styleKey(model) };
+}
+
+// Targeted repair after a Critical failure (from the checker or the owner's reject reasons).
+export async function repairRoute(db, body) {
+  const model = getModel(str(body.model_id, 200));
+  if (!model) throw bad('Choose a model');
+  const spec = body.spec && typeof body.spec === 'object' ? body.spec : null;
+  if (!spec) throw bad('No specification to repair');
+  const failed = (Array.isArray(body.failed) ? body.failed : []).map((a) => str(a, 20)).filter(Boolean);
+  if (!failed.length) throw bad('Say which must-have failed');
+  const request = str(body.request, 8000);
+  const pre = buildContract(request, spec, { noProfileFill: true });
+  const { rules } = await matchRules(db, { gender: pre.gender, region: pre.region, age_band: pre.age ? (pre.age < 30 ? 'young' : pre.age < 45 ? 'adult' : 'mature') : '', model_id: model.id, context: contextTags(spec), project_id: str(body.project_id, 40) || null, ownerAttrs: pre.items.filter((i) => i.source === 'owner').map((i) => i.attribute) });
+  const r = repairVisual(request, spec, model, { failed, variants: body.variants || {}, rules });
+  return { compiled: r.compiled, spec: r.spec, contract: r.contract, validation: r.validation, variants: r.variants, exhausted: r.exhausted, diff: r.diff,
+    note: r.exhausted.length ? `${r.exhausted.join(', ')} already use the strongest wording for this model. If it still fails, try another model for this kind of subject.` : 'Only the failed must-haves were reworded; the rest of the prompt is unchanged.' };
 }
 
 // Targeted revision: the Director returns only changed fields; everything else stays exactly as it was.
@@ -219,6 +286,10 @@ export async function revise(env, db, body, opts = {}) {
   } else spec.locks = [...new Set([...locks, ...changed.filter((c) => !/^(assumptions|photography\.decisions)/.test(c))])];
   const n = normalizeSpec(spec, { kind });
   const out = { spec: n.spec, changed, kept, explanation, notes: n.notes, summary: creativeSummary(n.spec) };
-  if (body.model_id) out.compiled = compileSpec(n.spec, getModel(str(body.model_id, 200)) || body.model_id);
+  const rmodel = body.model_id ? getModel(str(body.model_id, 200)) : null;
+  if (rmodel && body.request && kind === 'image' && body.visual !== false) {
+    const v = await visualFor(db, { request: str(body.request, 8000), spec: n.spec, model: rmodel, projectId });
+    out.spec = v.spec; out.compiled = v.compiled; out.visual = v.visual;
+  } else if (body.model_id) out.compiled = compileSpec(n.spec, rmodel || body.model_id);
   return out;
 }

@@ -13,6 +13,13 @@ function prompt(input, max = 8000) {
   if (p.length > max) throw bad(`Prompt is too long for this model (max ${max} characters)`);
   return p;
 }
+// Qwen Image experimental options (Alibaba API names). Not documented by iCreat: only sent when the input asks for
+// them explicitly (benchmark probe), so ordinary requests are unchanged.
+function qwenOptions(input) {
+  const o = input.qwen_options;
+  if (!o || typeof o !== 'object') return {};
+  return { ...(typeof o.prompt_extend === 'boolean' && { prompt_extend: o.prompt_extend }), ...(o.negative_prompt && { negative_prompt: str(o.negative_prompt, 500) }) };
+}
 // The owner can type a custom value for any size, ratio or resolution; iCreat then decides if it is valid.
 let customAllowed = false;
 function pick(v, list, label) {
@@ -53,7 +60,7 @@ export const FAMILIES = {
       const images = urls(input.references, c.maxRefs || 0);
       return {
         input: { messages: [{ role: 'user', content: [...images.map((image) => ({ image })), { text: prompt(input, 6000) }] }] },
-        parameters: { size: pick(input.size, c.sizes, 'Size'), watermark: false },
+        parameters: { size: pick(input.size, c.sizes, 'Size'), watermark: false, ...qwenOptions(input) },
       };
     },
   },

@@ -34,8 +34,8 @@ export function briefPanel({ pid, kind, request, getDirector, getModel, getRefs,
 
   // Targeted change or wording improvement through the Director; owner choices stay locked.
   const refine = async (r, { instruction, improve }) => {
-    const x = await api('POST', '/api/intelligence/revise', { project_id: pid, kind, director_model: getDirector(), model_id: getModel(), spec: r.spec, instruction, improve });
-    const next = { ...r, spec: x.spec, compiled: x.compiled || r.compiled, explanation: x.explanation || r.explanation, summary: x.summary || r.summary };
+    const x = await api('POST', '/api/intelligence/revise', { project_id: pid, kind, director_model: getDirector(), model_id: getModel(), spec: r.spec, instruction, improve, request: request.value });
+    const next = { ...r, spec: x.spec, compiled: x.compiled || r.compiled, explanation: x.explanation || r.explanation, summary: x.summary || r.summary, visual: x.visual || r.visual };
     if (x.changed?.length) toast(`Changed: ${x.changed.slice(0, 4).join(', ')}${x.kept?.length ? ` · kept your choices: ${x.kept.length}` : ''}`, 'ok');
     else toast('Nothing needed to change', 'ok');
     onResult(next);

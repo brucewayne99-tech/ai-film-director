@@ -82,6 +82,21 @@ check('hidden asset listed under hidden=1', (await j('GET', '/api/assets?hidden=
 check('restore asset', (await j('PATCH', `/api/assets/${aid}`, { hidden: false })).status === 200);
 check('frame saved on asset', (await j('POST', `/api/assets/${aid}/frames`, { which: 'last', url: fr.url, media_key: fr.key })).status === 200);
 
+// Visual Director on real D1 (migration 5): free paths only; nothing reaches iCreat.
+const vreq = 'Saudi woman, 35, curvy, deep bronze skin, black curly hair, at a Riyadh café';
+const vspec = { kind: 'image', subjects: [{ age: '35', identity: { face: 'porcelain skin, ice-blue eyes' } }], environment: { location: 'Riyadh cafe' } };
+const vc = await j('POST', '/api/intelligence/compile', { spec: vspec, model_id: 'aliyun/qwen-image-3-0', request: vreq });
+check('visual compile: anchor first and drift fixed', vc.status === 200 && /^Main subject: a 35-year-old Saudi Arabian woman/.test(vc.data.compiled?.prompt || '') && !/porcelain|ice-blue/.test(vc.data.compiled.prompt), vc.data.visual?.validation?.status);
+const vv = await j('POST', '/api/intelligence/validate', { request: vreq, spec: vspec, model_id: 'aliyun/qwen-image-3-0', prompt: 'A pale blonde woman.' });
+check('visual validate blocks a prompt that drops the must-haves', vv.data.validation?.status === 'blocked');
+const rule = await j('POST', '/api/corrections', { gender: 'woman', region: 'gulf', age_band: 'adult', attribute: 'eyes', model_id: 'aliyun/qwen-image-3-0', value: 'dark brown eyes' });
+check('correction rule saved on D1', rule.status === 200 && rule.data.rule?.model_id === 'aliyun/qwen-image-3-0');
+check('correction rule deleted', (await j('DELETE', `/api/corrections/${rule.data.rule.id}`)).status === 200);
+const bsim = await j('POST', '/api/benchmark', { mode: 'simulated' });
+check('simulated benchmark: 32 blind items, labelled simulated', bsim.status === 200 && bsim.data.items?.length === 32 && bsim.data.run.mode === 'simulated' && bsim.data.items.every((i) => !i.pipeline && !i.url), bsim.data.run?.estimate_usd);
+check('paid benchmark refused without the owner setting', (await j('POST', '/api/benchmark', { mode: 'real' })).status === 403);
+check('regional profiles listed', (await j('GET', '/api/visual/profiles')).data.profiles?.length === 2);
+
 check('delete project', (await j('DELETE', `/api/projects/${pid}`)).status === 200);
 console.log(`\n${ok} passed, ${bad} failed`);
 process.exit(bad ? 1 : 0);
