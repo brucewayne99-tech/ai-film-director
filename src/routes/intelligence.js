@@ -79,6 +79,8 @@ export function register(route, needDb) {
   // Identity benchmark. Simulated runs are free; real runs are refused unless the owner switched them on.
   route('GET', '/api/benchmark', async ({ env }) => ({ runs: await B.listRuns(needDb(env)), requests: B.REQUESTS, models: B.MODELS, pipelines: B.PIPELINES, cap_usd: B.CAP_USD, real_enabled: env.BENCHMARK_REAL === 'on' }));
   route('POST', '/api/benchmark', async ({ env, body }) => B.createRun(env, needDb(env), body));
+  route('POST', '/api/benchmark/:id/prepare', async ({ env, p, body }) => B.prepareMini(env, needDb(env), p.id, body));
+  route('POST', '/api/benchmark/:id/send', async ({ env, p }) => B.sendMini(env, needDb(env), p.id));
   route('GET', '/api/benchmark/:id', async ({ env, p, url }) => B.getRun(needDb(env), p.id, { reveal: url.searchParams.get('reveal') === '1' }));
   route('POST', '/api/benchmark/items/:id/verdict', async ({ env, p, body }) => B.rateItem(needDb(env), p.id, body));
   route('POST', '/api/benchmark/:id/simulate-checker', async ({ env, p }) => B.simulateChecker(needDb(env), p.id));

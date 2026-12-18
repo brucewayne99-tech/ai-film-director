@@ -180,6 +180,10 @@ export const MIGRATIONS = [
       ]);
     },
   },
+  {
+    version: 6, name: "owner's $1.50 test: prepared flag on benchmark items",
+    up: async (db) => { await addColumns(db, 'benchmark_items', { prepared: 'INTEGER DEFAULT 0' }); },
+  },
 ];
 
 let ready = null;

@@ -416,3 +416,37 @@ test('Manual Mode: Generate sends the owner\'s prompt exactly as typed on every 
   assert.equal(calls.filter((c) => c.url.includes('chat/completions')).length, 0, 'no Director call');
   assert.equal(calls.filter((c) => !c.url.includes('task/submit')).length, 0, 'only the generation calls');
 });
+
+test('$1.50 test: typed confirmation, 12 images on the 3 chosen models, under the cap, only once, profiles off', async (t) => {
+  const env = makeEnv(); clearRetrievalCache();
+  const api = client(env, await signIn(env));
+  let n = 0;
+  const calls = mockICreat(t, { [`${API}task/submit/`]: () => ({ task_id: `tk${++n}` }),
+    [`${API}chat/completions`]: () => chatReply({ spec: { subjects: [{ age: 'adult', identity: {}, styling: { wardrobe: 'white thobe and red shemagh' } }], environment: { location: 'majlis' } }, explanation: '' }) });
+  const no = await api('POST', '/api/benchmark', { mode: 'mini', confirm: 'yes' });
+  assert.equal(no.status, 400);
+  assert.equal(calls.length, 0);
+  const c = await api('POST', '/api/benchmark', { mode: 'mini', confirm: 'I APPROVE PAID TEST' });
+  assert.equal(c.status, 200, JSON.stringify(c.data).slice(0, 400));
+  assert.equal(calls.length, 0, 'creating the test calls nothing');
+  const id = c.data.run.id;
+  for (const k of ['R1', 'R2', 'R3', 'R4']) assert.equal((await api('POST', `/api/benchmark/${id}/prepare`, { request_key: k })).status, 200);
+  assert.equal(calls.filter((x) => x.url.includes('chat/completions')).length, 4, 'one Director call per request, shared by the 3 models');
+  assert.equal(calls.filter((x) => x.url.includes('task/submit')).length, 0, 'nothing generated while preparing');
+  const r = await api('POST', `/api/benchmark/${id}/send`, {});
+  assert.equal(r.status, 200, JSON.stringify(r.data).slice(0, 400));
+  assert.equal((await api('POST', `/api/benchmark/${id}/send`, {})).status, 409, 'cannot be sent twice');
+  const subs = calls.filter((c) => c.url.includes('task/submit'));
+  assert.equal(subs.length, 12, 'twelve images sent');
+  assert.deepEqual([...new Set(r.data.items.map((i) => i.model_id))].sort(), ['aliyun/qwen-image-3-0', 'hy-image-3.5-preview-global', 'seedream-5.5/text-to-image-global']);
+  assert.ok(r.data.items.every((i) => i.pipeline === 'visual' && i.prompt && i.job_id), 'Visual Director prompts, shown right away');
+  assert.ok(r.data.run.estimate_usd <= 1.5, `estimate ${r.data.run.estimate_usd}`);
+  assert.equal(r.data.run.mode, 'mini'); assert.equal(r.data.run.simulated, false);
+  assert.ok(r.data.items.every((i) => !/Khaleeji range|profile/i.test(i.prompt)));
+  assert.ok(r.data.items.filter((i) => i.request_key === 'R3').every((i) => /thobe/.test(i.prompt) && /grey-streaked beard/.test(i.prompt)), 'Director wardrobe and the owner\'s beard reach every model');
+  const again = await api('POST', '/api/benchmark', { mode: 'mini', confirm: 'I APPROVE PAID TEST' });
+  assert.equal(again.status, 409, 'cannot be started twice');
+  assert.equal(calls.filter((c) => c.url.includes('task/submit')).length, 12);
+  const p = await api('GET', '/api/visual/profiles');
+  assert.ok(p.data.profiles.every((x) => !x.reviewed), 'both profiles still off');
+});
