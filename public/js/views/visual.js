@@ -177,20 +177,49 @@ async function phrasebookCard() {
 }
 
 let openRunId = null;
+// $1.50 test: the Director writes each request's prompt (one short call each), then the 12 images are sent.
+async function finishMini(id, btn) {
+  const notes = [];
+  for (const k of ['R1', 'R2', 'R3', 'R4']) {
+    btn.textContent = `Director writing prompt ${k.slice(1)} of 4…`;
+    const p = await api('POST', `/api/benchmark/${id}/prepare`, { request_key: k }).catch((e) => ({ director: `failed (${e.message})` }));
+    if (p.director !== 'ok' && p.director !== 'already done') notes.push(`${k}: Director ${p.director}`);
+  }
+  btn.textContent = 'Sending 12 images…';
+  await api('POST', `/api/benchmark/${id}/send`, {});
+  if (notes.length) toast(notes.join(' · '));
+}
 async function benchmarkCard(reload) {
   const b = await api('GET', '/api/benchmark');
   const out = h('div');
   const open = async (id) => { openRunId = id; out.replaceChildren(await runView(id, () => open(id))); };
   const sim = h('button', { class: 'btn sm primary' }, 'Start a simulated run (free)');
   sim.onclick = () => guard(sim, async () => { const r = await api('POST', '/api/benchmark', { mode: 'simulated' }); openRunId = r.run.id; toast('Simulated run created: no model was called', 'ok'); await reload(); });
+  // The owner's $1.50 paid test (approved 2026-12-18): one tap, typed confirmation, hard cap, only once.
+  const miniRun = b.runs.find((r) => r.mode === 'mini');
+  const typedBox = h('input', { placeholder: 'Type: I APPROVE PAID TEST', autocapitalize: 'characters' });
+  const mini = h('button', { class: 'btn sm primary' }, miniRun ? 'Open the $1.50 test' : 'Run the $1.50 test (paid)');
+  mini.onclick = () => guard(mini, async () => {
+    if (miniRun) return open(miniRun.id);
+    if (typedBox.value.trim() !== 'I APPROVE PAID TEST') throw new Error('Type I APPROVE PAID TEST in the box first');
+    if (!(await ask('Send 12 real, paid images to iCreat now? It stops before $1.50.', { title: 'Paid test, $1.50 cap', ok: 'Send' }))) return;
+    const r = await api('POST', '/api/benchmark', { mode: 'mini', confirm: typedBox.value.trim() });
+    openRunId = r.run.id;
+    await finishMini(r.run.id, mini);
+    toast('Sent. Images appear here in a few minutes.', 'ok'); await reload();
+  });
   if (openRunId) open(openRunId).catch(() => { openRunId = null; });
   return h('div', { class: 'card' }, h('h2', {}, 'Identity benchmark (stage 1)'),
     h('p', { class: 'small muted' }, `${b.requests.length} requests × ${b.models.length} models × 2 pipelines = ${b.requests.length * b.models.length * 2} images, rated blind. Cap $${b.cap_usd}.`),
     h('div', { class: 'tiny' }, b.requests.map((r) => h('div', {}, `${r.key}: ${r.request} · ${r.tests}`))),
+    h('div', { class: 'card', style: { background: 'var(--bg2)', marginTop: '8px' } }, h('b', {}, 'Your $1.50 real test'),
+      h('div', { class: 'tiny muted' }, '12 real images: the 4 requests below on Seedream 5.5, Qwen Image 3.0 and Hy Image 3.5, The Director writes one prompt per request (about $0.10 in total), then each model gets its Visual Director prompt (profiles off). Hard cap $1.50, checked before every image. Can be started only once.'),
+      miniRun ? null : h('div', { style: { marginTop: '6px' } }, typedBox),
+      h('div', { style: { marginTop: '6px' } }, mini)),
     h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', marginTop: '8px' } }, sim,
       h('span', { class: 'tiny', style: { color: b.real_enabled ? 'var(--warn)' : 'var(--faint)' } }, b.real_enabled ? 'Paid runs are switched on.' : 'Paid run: switched off until you approve it.')),
     b.runs.length ? h('div', { class: 'list', style: { marginTop: '8px' } }, b.runs.map((r) => h('a', { class: 'lrow', href: 'javascript:void 0', onclick: () => open(r.id) },
-      h('div', { class: 'main' }, h('div', { class: 't small' }, `${r.mode === 'real' ? 'REAL' : 'SIMULATED'} run · ${r.created_at.slice(0, 16).replace('T', ' ')}`), h('div', { class: 's' }, `${r.status} · estimate $${Number(r.estimate_usd).toFixed(2)}`)), chip(r.mode === 'real' ? 'real' : 'simulated', r.mode === 'real' ? 'gold' : 'warn')))) : null,
+      h('div', { class: 'main' }, h('div', { class: 't small' }, `${r.mode === 'mini' ? '$1.50 REAL test' : r.mode === 'real' ? 'REAL' : 'SIMULATED'} run · ${r.created_at.slice(0, 16).replace('T', ' ')}`), h('div', { class: 's' }, `${r.status} · estimate $${Number(r.estimate_usd).toFixed(2)}`)), chip(r.mode === 'simulated' ? 'simulated' : 'real', r.mode === 'simulated' ? 'warn' : 'gold')))) : null,
     out);
 }
 
@@ -202,6 +231,15 @@ async function runView(id, again) {
   const res = r.results;
   const cells = res.cells.map((c) => h('div', {}, `${c.model_id.split('/').pop()} · ${r.revealed ? r.pipelines[c.pipeline] : 'pipeline hidden'}: ${c.critical} must-have failure(s) of ${c.rated} rated`));
   const pass = res.pass;
+  const pending = r.items.filter((i) => i.job_id && !i.url && !['failed'].includes(i.job_status));
+  const refresh = h('button', { class: 'btn sm' }, 'Check for new images');
+  refresh.onclick = () => guard(refresh, async () => { for (const i of pending) await api('POST', `/api/jobs/${i.job_id}/refresh`, {}).catch(() => null); again(); });
+  const miniHead = r.run.mode === 'mini' ? h('div', { class: 'card', style: { background: 'var(--bg2)', marginTop: '8px' } },
+    h('b', {}, `$1.50 real test · ${r.run.status}`), h('div', { class: 'tiny' }, r.run.note || ''),
+    h('div', { class: 'tiny' }, `${r.items.filter((i) => i.url).length} of ${r.items.length} images ready · ${r.items.filter((i) => i.job_id).length} sent · cost so far about $${Number(r.run.spent_jobs_usd || 0).toFixed(2)} (estimate $${Number(r.run.estimate_usd).toFixed(2)}, cap $${Number(r.run.cap_usd).toFixed(2)})`),
+    pending.length ? h('div', { style: { marginTop: '6px' } }, refresh) : null,
+    r.run.status === 'preparing' ? h('div', { style: { marginTop: '6px' } }, (() => { const c = h('button', { class: 'btn sm primary' }, 'Continue: write prompts and send'); c.onclick = () => guard(c, async () => { await finishMini(id, c); again(); }); return c; })()) : null) : null;
+  if (r.run.mode === 'mini') return h('div', { class: 'stack-sm', style: { marginTop: '10px' } }, miniHead, h('div', { class: 'list' }, r.items.map((it) => itemRow(it, again))));
   return h('div', { class: 'stack-sm', style: { marginTop: '10px' } }, banner,
     h('div', { class: 'row between' }, h('b', {}, `${rated} of ${r.items.length} rated`), simulated ? h('button', { class: 'btn sm', onclick: (e) => guard(e.currentTarget, async () => { await api('POST', `/api/benchmark/${id}/simulate-checker`, {}); again(); }) }, 'Fill simulated checker') : null),
     r.revealed ? h('div', { class: 'card', style: { background: 'var(--bg2)' } }, h('b', {}, simulated ? 'Results (SIMULATED)' : 'Results'),
@@ -216,7 +254,7 @@ function itemRow(it, again) {
   const picked = new Set(it.verdict?.attributes || []);
   const ATTRS = [['origin', 'Origin look'], ['age', 'Age'], ['body', 'Body'], ['gender', 'Gender'], ['skin', 'Skin'], ['hair', 'Hair'], ['eyes', 'Eyes'], ['explicit', 'My words']];
   const img = it.url ? h('img', { src: it.url, style: { width: '100%', borderRadius: '8px' }, loading: 'lazy' })
-    : h('div', { class: 'tiny', style: { padding: '18px', border: '1px dashed var(--warn)', borderRadius: '8px', textAlign: 'center', color: 'var(--warn)' } }, it.simulated ? 'SIMULATED: no image was generated' : 'Image not ready yet');
+    : h('div', { class: 'tiny', style: { padding: '18px', border: '1px dashed var(--warn)', borderRadius: '8px', textAlign: 'center', color: 'var(--warn)' } }, it.simulated ? 'SIMULATED: no image was generated' : it.job_status === 'failed' ? `Failed: ${it.job_error || 'no reason given'}` : !it.job_id ? 'Not sent (stopped before this one)' : 'Image not ready yet');
   const chips = h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap' } }, ATTRS.map(([k, l]) => { const b = h('button', { type: 'button', class: `chip err ${picked.has(k) ? 'on' : ''}` }, l); b.onclick = () => { if (picked.has(k)) picked.delete(k); else picked.add(k); b.classList.toggle('on'); }; return b; }));
   const minor = h('input', { placeholder: 'Minor differences (optional)', value: it.verdict?.minor || '' });
   const ok = h('button', { class: 'btn sm' }, 'No must-have failure');
