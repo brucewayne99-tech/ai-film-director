@@ -185,14 +185,10 @@ export async function genPanel({ compact = false, kind, shot = null, prompt = ''
     const d = directors.find((x) => x.model_id === chosen) || directors[0];
     const dirSel = select(directors.map((x) => [x.model_id, `${x.label} · ${x.provider}${x.status === 'tested' ? ' ✓' : ''}`]), d?.model_id);
     dirSel.onchange = async () => { modes = await api('PUT', '/api/modes', { project_id: pid, kind, director: dirSel.value }); if (b) b.modes = modes; toast('Director changed for this studio', 'ok'); drawMode(); };
-    const request = h('textarea', { placeholder: 'Tell the Director what you want (or leave empty to improve your draft below)', style: { minHeight: '70px' } });
-    const ask = h('button', { class: 'btn sm' }, `✦ Write prompt with ${d?.label || 'Director'}`);
-    const notes = h('div', { class: 'tiny muted' });
-    ask.onclick = () => guard(ask, async () => {
-      const r = await api('POST', '/api/studio/assist', { project_id: pid, kind, director_model: dirSel.value, model_id: modelSel.value, request: request.value, draft: promptBox.value, shot_id: shot?.id });
-      promptBox.value = r.prompt; notes.textContent = r.notes ? `Director: ${r.notes}` : '';
-      toast('Prompt written. Edit it freely before generating.', 'ok'); updateEstimate();
-    });
+    const request = h('textarea', { placeholder: 'Tell the Director what you want, in Arabic or English (or leave empty to improve your draft below)', style: { minHeight: '70px' } });
+    // One way to write a prompt: the Studio prompt engine (Director spec → photography → Visual Director checks →
+    // prompt for this exact model). The old free-written "Write prompt" path is gone, so every screen gets the
+    // same quality the prompt test measured.
     // Director Intelligence: (questions) → knowledge → structured spec → prompt compiled for this exact model.
     // Nothing is generated here; "Generate now" goes through the normal paid-generation confirmation.
     const renderResult = (r, { refine }) => {
@@ -239,15 +235,16 @@ export async function genPanel({ compact = false, kind, shot = null, prompt = ''
         h('details', {}, h('summary', { class: 'tiny' }, 'Edit choices (structured spec)'), specBox, h('div', { style: { marginTop: '6px' } }, recompile)));
     };
     const bp = briefPanel({
-      pid, kind, request, getDirector: () => dirSel.value, getModel: () => modelSel.value,
+      pid, kind, request, getDraft: () => promptBox.value, getDirector: () => dirSel.value, getModel: () => modelSel.value,
       getRefs: () => refs.map((x) => ({ url: x.url, role: x.role === 'face' ? 'identity' : x.role })),
       getSeconds: () => (ctl.duration ? Number(ctl.duration.value) : undefined), getAspect: () => ctl.aspect?.value,
       onResult: (r) => { lastSpec = { ...r, request: request.value }; }, renderResult,
     });
     const compose = bp.start, composed = bp.out;
     directorBox.replaceChildren(h('div', { class: 'card', style: { background: 'var(--bg2)', marginBottom: '10px' } }, field(`AI Director for ${kind === 'video' ? 'Video' : 'Image'} Studio`, dirSel), field('Ask the Director', request), bp.el,
-      h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', marginTop: '8px' } }, compose, ask), notes, composed));
-    callInfo.replaceChildren(h('span', { class: 'chip gold' }, `"Write prompt" calls ${d?.label || 'the Director'}`), ' "Generate" calls only the generation model.');
+      h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', marginTop: '8px' } }, compose), composed));
+    compose.textContent = `✦ Write prompt with ${d?.label || 'Director'}`;
+    callInfo.replaceChildren(h('span', { class: 'chip gold' }, `"Write prompt" calls ${d?.label || 'the Director'} once`), ' "Generate" calls only the generation model.');
   };
   modelSel.onchange = () => { renderControls(); updateEstimate(); drawMode(); };
   renderControls();

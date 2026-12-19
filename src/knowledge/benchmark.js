@@ -13,7 +13,7 @@ import { bad, str } from '../lib/http.js';
 import { getModel } from '../catalog/models.js';
 import { estimateUSD } from '../catalog/estimate.js';
 import { jobInput } from './compiler.js';
-import { compose, visualFor } from './compose.js';
+import { compose, finishPrompt } from './engine.js';
 import { recordPhrase } from './corrections.js';
 import { createJob } from '../routes/jobs.js';
 
@@ -57,7 +57,7 @@ async function buildItems(env, db, runId, { real, models = MODELS, pipelines = [
       if (!model) throw bad(`Model ${modelId} is not in the catalog`);
       // One spec per request and model; both pipelines compile that same spec.
       const base = await compose(env, db, { request: r.request, model_id: modelId, kind: 'image', offline: !real, visual: false, mode: 'director' }, { force: real });
-      const v = await visualFor(db, { request: r.request, spec: base.spec, model, compileOpts: {} });
+      const v = await finishPrompt(db, { kind: 'image', request: r.request, spec: base.spec, model, compileOpts: {} });
       for (const [pipeline, compiled, validation, contract] of [['baseline', base.compiled, null, null], ['visual', v.compiled, v.visual.validation, v.visual.contract]].filter(([pl]) => pipelines.includes(pl))) {
         items.push({
           id: uid('bi_'), run_id: runId, request_key: r.key, request: r.request, model_id: modelId, pipeline,
@@ -124,7 +124,7 @@ export async function prepareMini(env, db, runId, body = {}) {
     for (const it of rows) {
       const model = getModel(it.model_id);
       // Same picture shape on every model (portrait unless the Director chose one), fitted to each model's sizes.
-      const v = await visualFor(db, { request: req.request, spec: base.spec, model, compileOpts: { aspect: base.spec.aspect || '3:4' } });
+      const v = await finishPrompt(db, { kind: 'image', request: req.request, spec: base.spec, model, compileOpts: { aspect: base.spec.aspect || '3:4' } });
       await run(db, 'UPDATE benchmark_items SET prompt = ?, settings = ?, contract = ?, validation = ?, prepared = 1, updated_at = ? WHERE id = ?', v.compiled.prompt, JSON.stringify(jobInput(v.compiled)), JSON.stringify(v.visual.contract),
         JSON.stringify({ status: v.visual.validation.status, critical: v.visual.validation.critical, checks: v.visual.validation.checks, anchor_items: v.visual.anchor_items, director: 'real' }), now(), it.id);
     }

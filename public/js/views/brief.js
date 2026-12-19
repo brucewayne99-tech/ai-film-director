@@ -13,7 +13,7 @@ const MODE_HELP = {
 };
 const BY = { you: ['You', 'ok'], director: ['Director', 'gold'], default: ['Default', ''] };
 
-export function briefPanel({ pid, kind, request, getDirector, getModel, getRefs, getSeconds, getAspect, onResult, renderResult }) {
+export function briefPanel({ pid, kind, request, getDraft = () => '', getDirector, getModel, getRefs, getSeconds, getAspect, onResult, renderResult }) {
   let mode = localStorage.getItem(MODE_KEY) || 'guided';
   const help = h('div', { class: 'tiny muted', style: { margin: '4px 0 8px' } }, MODE_HELP[mode]);
   const modeSeg = segmented(MODES, mode, (v) => { mode = v; localStorage.setItem(MODE_KEY, v); help.textContent = MODE_HELP[v]; });
@@ -84,6 +84,7 @@ export function briefPanel({ pid, kind, request, getDirector, getModel, getRefs,
 
   const start = h('button', { class: 'btn sm primary' }, '✧ Compose with Director Intelligence');
   start.onclick = () => guard(start, async () => {
+    if (!request.value.trim() && getDraft().trim()) request.value = getDraft().trim(); // improve the draft below
     if (!request.value.trim()) throw new Error('Tell the Director what you want first');
     answers = {}; remember = {};
     if (mode === 'guided') await ask(); else await compose();

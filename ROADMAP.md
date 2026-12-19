@@ -87,3 +87,10 @@ Goal: stop identity-level mistakes (wrong origin look, age, body type, gender, a
 - ✅ Diversity library (`src/knowledge/diversity.js`, approved rules https://claude.ai/artifact/CBLhFA8Auzu6J7kWgSQsMz): five equal skin groups (a creative variety mechanism, not a claim about real populations), least-used first per project; 8 core features chosen separately; 12 starting ideas set at most 2 features and never skin; a new person may not share 4+ core features with the last 8 in the project (styling doesn't count). "Similar-looking"/twins (English or Arabic) or the "Keep the same face" box reuse the last face. Saved characters and picked looks are never replaced. No fixed grey-hair age. Gulf signature glam is no longer a default; all 9 looks stay in the picker.
 - ✅ Rule changes: origin-drift only on Director-written appearance wording (owner words like "European-looking features" kept; "European architecture" untouched; one-tap "Put back"); uncommon traits are notes, never removed; dyed/toned/lenses wording exempt; "origin without features" is a warning only when the final prompt still lacks features (short requests are filled in by the Director); an automatic fix that would drop an owner trait is skipped.
 - Tests: `test/visual-director.test.js` (22) + `test/diversity.test.js` (15), 151 total; Wrangler local smoke 39/39. Nothing here proves real image accuracy or real visual diversity.
+
+## One prompt engine (2026-12-19)
+Every generation prompt is written by `src/knowledge/engine.js` (Director spec → photography/looks → Visual Director for
+images, model compiler for video). Picture/Movie maker has one "Write prompt" button on this engine (the old free-written
+`/api/studio/assist` path now runs the engine), Story to Film references get the Visual Director, and Director chat images
+are rewritten by the engine before submit. `test/prompt-engine.test.js` fails if a file compiles a prompt or calls a
+Director outside the engine. Manual Mode still sends the owner's prompt unchanged.
