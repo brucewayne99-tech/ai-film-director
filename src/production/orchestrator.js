@@ -18,7 +18,8 @@ import { recordUsage } from '../routes/projects.js';
 import { effectiveConfig, systemPrompt } from '../director/config.js';
 import { strategyFor, directorCall } from '../director/adapter.js';
 import { retrieve, contextBlock, activePreferences } from '../knowledge/retrieve.js';
-import { compileSpec, jobInput, modelProfile } from '../knowledge/compiler.js';
+import { jobInput, modelProfile } from '../knowledge/compiler.js';
+import { finishPrompt, specWords } from '../knowledge/engine.js';
 import { analyzeScene, directPhotography } from '../knowledge/photo.js';
 import { getModes } from '../routes/studio.js';
 import { impliedLook, regionalize } from '../knowledge/looks.js';
@@ -283,7 +284,7 @@ export async function costPreview(db, prod, refs, shots) {
   const res = prod.policy.resolution || (vprof.resolutions.includes('720p') ? '720p' : vprof.resolutions.includes('720P') ? '720P' : vprof.resolutions[0]);
   const items = [];
   for (const r of refs.filter((x) => x.status !== 'approved' || x.stale)) {
-    const c = r.spec ? compileSpec(photograph(normalizeSpec(r.spec, { kind: 'image' }).spec, 'image', r.ref_key), image) : null;
+    const c = r.spec ? (await finishPrompt(db, { kind: 'image', spec: photograph(normalizeSpec(r.spec, { kind: 'image' }).spec, 'image', r.ref_key), model: image })).compiled : null;
     items.push({ type: 'reference', key: r.ref_key, label: r.label, usd: estimateUSD(image, { size: c?.settings.size, aspect: c?.settings.aspect }, io) });
   }
   for (const s of shots.filter((x) => !['skipped', 'removed', 'accepted'].includes(x.status) || x.stale)) {
@@ -340,7 +341,8 @@ async function compiledRef(db, prod, ref, approved) {
   const deps = approved.filter((a) => (ref.depends_on || []).includes(a.ref_key) && a.url);
   const roleOf = { face: 'identity', full_body: 'full_body', outfit: 'outfit', location: 'location', prop: 'prop' };
   const spec = photograph(normalizeSpec({ ...base, references: deps.map((a) => ({ role: roleOf[a.kind] || 'style', url: a.url, note: a.label })) }, { kind: 'image' }).spec, 'image', ref.ref_key);
-  const compiled = compileSpec(spec, image, { aspect: base.aspect });
+  // Same engine as the Picture maker: the Visual Director checks and anchors the must-haves of this reference.
+  const { compiled } = await finishPrompt(db, { kind: 'image', request: specWords(base), spec, model: image, projectId: prod.project_id, compileOpts: { aspect: base.aspect } });
   if (ref.prompt) compiled.prompt = ref.prompt; // owner-edited prompt is sent unchanged
   return { image, compiled };
 }
@@ -516,7 +518,7 @@ async function compiledShot(db, prod, shot, refsByKey) {
   const refRows = shot.ref_keys.map((k) => refsByKey.get(k)).filter((r) => r?.url);
   const spec = photograph(normalizeSpec(shotSpec(prod.plan, { ...shot.data, seconds: shot.seconds }, refRows), { kind: 'video' }).spec, 'video', shot.shot_key);
   spec.aspect = prod.policy.aspect || '16:9';
-  const compiled = compileSpec(spec, video, { seconds: shot.seconds, resolution: prod.policy.resolution || undefined, audio: prod.policy.audio });
+  const { compiled } = await finishPrompt(db, { kind: 'video', spec, model: video, compileOpts: { seconds: shot.seconds, resolution: prod.policy.resolution || undefined, audio: prod.policy.audio } });
   if (shot.data.prompt_override) compiled.prompt = shot.data.prompt_override;
   return { video, spec, compiled };
 }

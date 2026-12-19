@@ -22,9 +22,6 @@ globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   if (u.startsWith('https://api.icreat.ai/v1/chat/completions')) {
     const body = JSON.parse(init.body);
-    if (String(body.messages?.[0]?.content || '').includes('"prompt": "the prompt for the generation model')) {
-      return Response.json({ choices: [{ message: { content: JSON.stringify({ prompt: 'Rain streaks down the window; Lina, 27, long dark wavy hair, red-white striped sweater, turns slowly toward camera, warm lamp light, slow push-in.', notes: 'Kept your idea, added camera and light.' }) } }] });
-    }
     const sys = String(body.messages?.[0]?.content || '');
     const reply = (obj) => Response.json({ choices: [{ message: { content: JSON.stringify(obj) } }], usage: { prompt_tokens: 800, completion_tokens: 400 } });
     if (sys.includes('directing a short film')) return reply({ plan: FILM_PLAN, explanation: 'Five scenes and six shots: quiet routine, then independence on the road and in class.' });
