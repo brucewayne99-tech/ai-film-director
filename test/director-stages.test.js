@@ -51,7 +51,8 @@ test('The Director plans an episode as scenes and clips with continuity; generat
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(calls.filter((c) => c.url.includes('task/submit')).length, 0, 'nothing is generated without approval');
   const proposals = r.data.project.proposals;
-  for (const p of proposals.filter((x) => x.action.type !== 'generate_clip')) await api('POST', `/api/projects/${pid}/proposals/${p.id}`, { decision: 'approve' });
+  // Approve in the order the Director proposed them (the list is newest first): characters before the episode plan.
+  for (const p of [...proposals].reverse().filter((x) => x.action.type !== 'generate_clip')) await api('POST', `/api/projects/${pid}/proposals/${p.id}`, { decision: 'approve' });
   const eps = (await api('GET', `/api/projects/${pid}/episodes`)).data.episodes;
   assert.equal(eps.length, 1);
   const ep = (await api('GET', `/api/episodes/${eps[0].id}`)).data;

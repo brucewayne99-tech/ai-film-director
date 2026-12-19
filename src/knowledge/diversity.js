@@ -71,12 +71,13 @@ const OWNER_FACE = /\b(round|oval|heart[- ]shaped|square|long|narrow|v[- ]shaped
 const OWNER_NOSE = /\bnose\b|انف|أنف/i;
 const OWNER_LIPS = /\blips?\b|شفايف|شفاه/i;
 const OWNER_BROWS = /\b(?:eye)?brows?\b|حواجب/i;
+const OWNER_FACIAL_HAIR = /\b(beard(?:ed)?|moustache|mustache|goatee|stubble|clean[- ]shaven|shaved)\b|لحية|لحيه|شنب|ذقن/i;
 const OWNER_EYESHAPE = /\b(almond|round|hooded|deep-set|upturned|doe)\b[^.,;]{0,10}\beyes\b/i;
 export function ownerDescribed(request, describeFn) {
   const t = String(request || '');
   const d = describeFn(t);
   return {
-    face: OWNER_FACE.test(t), eyeShape: OWNER_EYESHAPE.test(t), eyeColor: d.eyes.length > 0, brows: OWNER_BROWS.test(t), nose: OWNER_NOSE.test(t), lips: OWNER_LIPS.test(t),
+    face: OWNER_FACE.test(t), eyeShape: OWNER_EYESHAPE.test(t), eyeColor: d.eyes.length > 0, brows: OWNER_BROWS.test(t), facialHair: OWNER_FACIAL_HAIR.test(t), nose: OWNER_NOSE.test(t), lips: OWNER_LIPS.test(t),
     hair: d.hair.length > 0 || d.texture.length > 0, hairColor: d.hair.length > 0, texture: d.texture.length > 0, skin: d.skin.length > 0,
   };
 }
@@ -129,7 +130,7 @@ export function choosePerson(opts = {}) {
     if (!owner.texture) f.texture = from('texture');
     f.hair = owner.hair ? null : `${f.hairColor || ''}|${f.texture || ''}`;
     if (band) { f.band = band.key; f.skin = `${band.key}`; f.skinText = pick(band.options, r); f.undertone = f.skinText.startsWith('olive') ? 'olive' : pick(UNDERTONES, r); }
-    if (man) { f.facialHair = pickW(W.facialHair, r); f.mood = null; f.hairStyle = null; f.lenses = null; }
+    if (man) { f.facialHair = owner.facialHair ? null : pickW(W.facialHair, r); f.mood = null; f.hairStyle = null; f.lenses = null; }
     if (!owner.hairColor) f.grey = greyFor(opts.age, r);
     const worst = recent.reduce((m, x) => Math.max(m, shared(f, x)), 0);
     if (!best || worst < best.worst) best = { f, worst, attempt };

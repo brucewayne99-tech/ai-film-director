@@ -227,7 +227,7 @@ function ownerPhrase(request, attr, list) {
 }
 
 // Owner appearance phrases that no other attribute captures: features, face, "-looking", "looks like".
-const EXPLICIT_RE = /\b(features?|face|faced|[a-z]+-looking|looks? like|resembl\w*|bone structure|cheekbones|jaw(?:line)?)\b/i;
+const EXPLICIT_RE = /\b(features?|face|faced|[a-z]+-looking|looks? like|resembl\w*|bone structure|cheekbones|jaw(?:line)?|beard(?:ed)?|moustache|mustache|goatee|stubble|clean-shaven|freckles?|moles?|scars?|dimples?|birthmark|tattoos?)\b/i;
 const COVERED_RE = /\b(skin|complexion|hair|eyes?|body|figure|build|frame|years?|year-old)\b/i;
 export function ownerAppearancePhrases(request) {
   return String(request || '').split(/[,.;\n]|\band\b/i).map((x) => x.trim().replace(/^(?:with|has|having|who has|she has|he has)\s+/i, ''))

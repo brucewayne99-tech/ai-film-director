@@ -4,6 +4,7 @@ import { now, uid } from '../lib/ids.js';
 import { getModel } from '../catalog/models.js';
 import { controlsFor } from '../catalog/adapters.js';
 import { createJob } from '../routes/jobs.js';
+import { promptFromWords } from '../knowledge/engine.js';
 
 const IDENTITY_ORDER = ['face', 'front', 'three_quarter', 'profile_left', 'profile_right', 'full_body', 'back', 'outfit', 'style'];
 
@@ -147,9 +148,21 @@ export async function applyAction(env, db, projectId, a, { author, origin }) {
       return 'Continuity note added';
     }
     case 'generate': {
-      const { shot, input } = await compileGeneration(db, projectId, a);
+      const { shot, model, input } = await compileGeneration(db, projectId, a);
+      // Images from the Director chat go through the same prompt engine as the Picture maker: the chat's text is
+      // the request, and the engine writes the final prompt (spec, photography, Visual Director checks).
+      let via = '';
+      if (model && !model.tasks.some((t) => t.includes('video')) && String(input.prompt || '').trim()) {
+        try {
+          const r = await promptFromWords(env, db, { kind: 'image', project_id: projectId, model_id: model.id, request: input.prompt, aspect: input.aspect,
+            references: input.references.map((x) => ({ url: x.url, role: x.role === 'face' ? 'identity' : x.role })), force: true });
+          input.prompt = r.compiled.prompt;
+          if (r.compiled.negative && !input.negative) input.negative = r.compiled.negative;
+          via = ' · prompt by the Studio prompt engine';
+        } catch { via = ' · prompt engine unavailable, the Director\'s prompt was used as written'; }
+      }
       const { job, duplicate } = await createJob(env, db, { idemKey: a._idemKey, projectId, shotId: shot.id, modelId: a.modelId, input, origin });
-      return duplicate ? `Already submitted as ${job.id}` : `Job ${job.id}: ${job.status}${job.error ? ` (${job.error})` : ''}`;
+      return duplicate ? `Already submitted as ${job.id}` : `Job ${job.id}: ${job.status}${job.error ? ` (${job.error})` : ''}${via}`;
     }
     case 'plan_episode': {
       const { createEpisode, saveScene } = await import('../routes/episodes.js');

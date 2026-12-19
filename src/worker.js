@@ -16,6 +16,7 @@ import { upload, serve } from './routes/media.js';
 import { sessionCookie, clearCookie } from './lib/media-auth.js';
 import { DEFAULT_DIRECTOR } from './director/registry.js';
 import * as INTEL from './routes/intelligence.js';
+import * as ENGINE from './knowledge/engine.js';
 import * as PROD from './routes/productions.js';
 import { tickActive } from './production/orchestrator.js';
 
@@ -154,7 +155,7 @@ route('POST', '/api/jobs/:id/attach-task', async ({ env, p, body }) => {
 // Studio modes and Director prompt help (AI Director mode only)
 route('GET', '/api/modes', async ({ env, url }) => S.getModes(needDb(env), url.searchParams.get('project')));
 route('PUT', '/api/modes', async ({ env, body }) => S.setMode(needDb(env), str(body.project_id, 40) || null, body.kind, body.mode, body.director));
-route('POST', '/api/studio/assist', async ({ env, body }) => S.assistPrompt(env, needDb(env), body));
+route('POST', '/api/studio/assist', async ({ env, body }) => ENGINE.assist(env, needDb(env), body));
 
 // Director configuration
 route('GET', '/api/director-config', async ({ env, url }) => {

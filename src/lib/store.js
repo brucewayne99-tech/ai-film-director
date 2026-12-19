@@ -16,7 +16,7 @@ export async function loadProject(db, id) {
     all(db, 'SELECT * FROM jobs WHERE project_id = ? ORDER BY created_at DESC LIMIT 200', id),
     all(db, 'SELECT * FROM timeline WHERE project_id = ? ORDER BY track, position', id),
     all(db, 'SELECT * FROM director_messages WHERE project_id = ? ORDER BY created_at DESC LIMIT 40', id),
-    all(db, "SELECT * FROM proposals WHERE project_id = ? ORDER BY created_at DESC LIMIT 200", id),
+    all(db, "SELECT * FROM proposals WHERE project_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 200", id),
   ]);
   return {
     project,
